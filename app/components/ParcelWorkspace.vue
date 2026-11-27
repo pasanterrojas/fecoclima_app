@@ -36,6 +36,49 @@ const busy = ref('')
 const error = ref('')
 const notice = ref('')
 const technical = ref(false)
+const reportBusy = ref(false)
+const reportMessage = ref('')
+let reportGeneration = 0
+watch(() => analysis.value?.id, () => { reportGeneration++; reportBusy.value = false; reportMessage.value = '' })
+onBeforeUnmount(() => { reportGeneration++ })
+async function downloadTechnicalReport() {
+  const snapshot = analysis.value
+  if (!snapshot || reportBusy.value) return
+  const generation = ++reportGeneration
+  reportBusy.value = true
+  reportMessage.value = 'Preparando el informe con los datos de esta consulta…'
+  type ReportStatus = { id: string; status: string; error?: string }
+  try {
+    let report = await request<ReportStatus>(`/parcels/analyses/${snapshot.id}/reports`, { method: 'POST' })
+    for (let attempt = 0; attempt < 90; attempt++) {
+      if (generation !== reportGeneration) return
+      if (report.status === 'FAILED') throw new Error(report.error || 'No se pudo generar el informe. Puede volver a intentarlo.')
+      if (report.status === 'COMPLETED') {
+        const blob = await request<Blob>(`/parcels/reports/${report.id}/file`, { responseType: 'blob' })
+        if (generation !== reportGeneration) return
+        const url = URL.createObjectURL(blob)
+        const link = document.createElement('a')
+        link.href = url
+        link.download = `informe-consulta-tecnica-${report.id}.pdf`
+        document.body.appendChild(link)
+        link.click()
+        link.remove()
+        globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
+        reportMessage.value = 'Informe listo. Se inició la descarga del PDF.'
+        return
+      }
+      await new Promise(resolve => globalThis.setTimeout(resolve, 2000))
+      if (generation !== reportGeneration) return
+      report = await request<ReportStatus>(`/parcels/reports/${report.id}`)
+    }
+    reportMessage.value = 'El informe sigue en preparación. Pulse nuevamente para consultar el mismo trabajo.'
+  } catch (e: unknown) {
+    if (generation === reportGeneration) reportMessage.value = messageOf(e)
+  } finally {
+    if (generation === reportGeneration) reportBusy.value = false
+  }
+}
+
 const widgetIdPrefix = useId()
 const collapsedWidgets = ref<Record<number, boolean>>({})
 function toggleWidget(number: number) {
@@ -62,11 +105,25 @@ let recorder: MediaRecorder | null = null
 let microphone: MediaStream | null = null
 const canSendChat = computed(() => Boolean(question.value.trim() || files.value.length || attachments.value.length))
 const chatVisibleResults = (key: string) => {
-  const result = analysis.value?.agent_results?.[key]
+  const mode = technical.value ? 'technical' : 'producer'
+  const result = analysis.value?.agent_results?.[`${key}:${mode}:${analysisHours.value}`] || analysis.value?.agent_results?.[key]
   return result && Number((result as Interpretation & {window_hours?:number}).window_hours) === analysisHours.value
     && (result as Interpretation & {view_mode?:string}).view_mode === (technical.value ? 'technical' : 'producer') ? result : undefined
 }
+function storeInterpretation(purpose: string, result: Interpretation) {
+  if (!analysis.value) return
+  analysis.value.agent_results[purpose] = result
+  analysis.value.agent_results[`${purpose}:${result.view_mode || 'producer'}:${result.window_hours || analysisHours.value}`] = result
+}
 const parcelGuidance = computed(() => chatVisibleResults('ORCHESTRATOR'))
+const weatherBulletinAreas = computed(() => (context.value?.forecast.stations || []).flatMap(forecast => {
+  const station = mapStations.value.find(row => row.id === forecast.station_id)
+  if (!station) return []
+  return [{ station, days: forecast.days, source: forecast.model_available ? 'FECOCLIMA IA · Open-Meteo y tendencia de la estación (estimación)' : 'FECOCLIMA IA · Tendencia histórica de la estación; sin modelo meteorológico disponible',
+    issuedAt: forecast.days.find(day => day.issued_at)?.issued_at }]
+}))
+const producerResults = computed(() => ['SATELLITE_ANALYSIS', 'PHENOLOGY_ANALYSIS', 'RAG_CROP', 'ORCHESTRATOR']
+  .map(purpose => chatVisibleResults(purpose)).filter((result): result is Interpretation => Boolean(result)))
 
 async function continueAnalysisInChat() {
   collapsedWidgets.value[6] = false
@@ -344,6 +401,8 @@ const reportedConditions = computed(() => (window.value?.stations || []).flatMap
 const soilCriterionAdaptations = computed(() => (window.value?.stations || []).flatMap(station => (station.condition_adaptations || []).map(item => ({ ...item, station: context.value?.station_influences.find(row => row.station_id === station.station_id)?.name || 'Estación' }))))
 const matchedConditions = computed(() => reportedConditions.value.filter(row => row.status === 'met'))
 const missingConditions = computed(() => reportedConditions.value.filter(row => row.status === 'missing'))
+const measurementMissingConditions = computed(() => missingConditions.value.filter(row => row.availability_kind !== 'station_scope'))
+const stationLimitations = computed(() => (window.value?.stations || []).flatMap(station => station.alert.station_scope || []))
 const evaluatedConditions = computed(() => reportedConditions.value.filter(row => row.status === 'not_met'))
 const severityExplanation = computed(() => {
   if (!window.value) return 'Analice la parcela para consultar sus condiciones.'
@@ -573,7 +632,7 @@ async function fillWidgets(snapshot: ParcelAnalysis) {
     analysisDetail.value = ({ RAG_CROP: 'Consultando los documentos y riesgos del cultivo.', WEATHER_ANALYSIS: 'Revisando el clima observado y el pronóstico de los próximos tres días.', PHENOLOGY_ANALYSIS: 'Evaluando la lluvia requerida y registrada para esta etapa.', SATELLITE_ANALYSIS: 'Interpretando las imágenes y los índices disponibles del polígono.' } as Record<string, string>)[purpose] || ''
     try {
       const result = await request<Interpretation>(`/parcels/analyses/${snapshot.id}/interpret`, { method: 'POST', body: { purpose, view_mode: technical.value ? 'technical' : 'producer', window_hours: selectedHours } })
-      if (analysis.value?.id === snapshot.id && analysisHours.value === selectedHours) analysis.value.agent_results[purpose] = result
+      if (analysis.value?.id === snapshot.id && analysisHours.value === selectedHours) storeInterpretation(purpose, result)
       settled.push({ status: 'fulfilled', value: purpose })
     } catch (reason) { settled.push({ status: 'rejected', reason }) }
   }
@@ -585,7 +644,7 @@ async function fillWidgets(snapshot: ParcelAnalysis) {
       method: 'POST',
       body: { purpose: 'ORCHESTRATOR', view_mode: technical.value ? 'technical' : 'producer', window_hours: selectedHours },
     })
-    if (analysis.value?.id === snapshot.id && analysisHours.value === selectedHours) analysis.value.agent_results.ORCHESTRATOR = result
+    if (analysis.value?.id === snapshot.id && analysisHours.value === selectedHours) storeInterpretation('ORCHESTRATOR', result)
   } catch {
     // Other completed widget interpretations remain available if synthesis fails.
   }
@@ -770,7 +829,7 @@ async function refreshSources() {
     busy.value = ''
   }
 }
-async function interpret(purpose: string) {
+async function interpret(purpose: string, force = true) {
   if (!analysis.value) return
   const id = analysis.value.id
   busy.value = purpose
@@ -778,9 +837,9 @@ async function interpret(purpose: string) {
   try {
     const result = await request<Interpretation>(`/parcels/analyses/${id}/interpret`, {
       method: 'POST',
-      body: { purpose, force: !!analysis.value?.agent_results[purpose], view_mode: technical.value ? 'technical' : 'producer', window_hours: analysisHours.value }
+      body: { purpose, force, view_mode: technical.value ? 'technical' : 'producer', window_hours: analysisHours.value }
     })
-    if (analysis.value?.id === id) analysis.value.agent_results[purpose] = result
+    if (analysis.value?.id === id) storeInterpretation(purpose, result)
   } catch (e: unknown) {
     error.value = messageOf(e)
   } finally {
@@ -852,9 +911,9 @@ watch(technical, async () => {
   // Switching the reading level must also switch the language of AI explanations.
   const snapshot = analysis.value
   if (!snapshot || busy.value || agentsRunning.value) return
-  for (const purpose of ['ORCHESTRATOR', 'SATELLITE_ANALYSIS']) {
+  for (const purpose of ['SATELLITE_ANALYSIS', 'PHENOLOGY_ANALYSIS', 'RAG_CROP', 'WEATHER_ANALYSIS', 'ORCHESTRATOR']) {
     if (analysis.value?.id !== snapshot.id) break
-    await interpret(purpose)
+    if (!chatVisibleResults(purpose)) await interpret(purpose, false)
   }
 })
 watch(() => analysis.value?.id, (id) => { if (id) beginSatelliteTracking(); else stopSatelliteTracking() })
@@ -999,8 +1058,8 @@ onBeforeUnmount(() => {
           <NuxtLink v-if="selected" class="btn btn-light parcel-alerts-button" :to="`/fecoclima-ia/suscripciones?parcela=${selected.id}`" title="Recibir alertas para esta parcela"><Bell aria-hidden="true" /><span>Recibir alertas</span></NuxtLink>
           </div>
       <div class="view-switch" role="group" aria-label="Vista del análisis">
-        <button type="button" :aria-pressed="!technical" :class="{ active: !technical }" @click="technical = false">Productor</button
-        ><button type="button" :aria-pressed="technical" :class="{ active: technical }" @click="technical = true">Técnico</button>
+        <button type="button" :disabled="!!busy || agentsRunning" :aria-pressed="!technical" :class="{ active: !technical }" @click="technical = false">Productor</button
+        ><button type="button" :disabled="!!busy || agentsRunning" :aria-pressed="technical" :class="{ active: technical }" @click="technical = true">Técnico</button>
       </div></div>
     </header>
     <section class="map-query" aria-labelledby="map-query-title">
@@ -1047,19 +1106,20 @@ onBeforeUnmount(() => {
           </header>
           <div v-if="satelliteBusy" class="satellite-loading" role="status">
             <span class="satellite-loading-icon"><Satellite aria-hidden="true" /></span>
-            <div><strong>{{ imageryPreview.loading.value ? 'Buscando una imagen de su parcela' : 'Preparando sus capas satelitales' }}</strong><p>{{ imageryPreview.loading.value ? 'Conectamos con Copernicus para encontrar escenas útiles del polígono.' : 'Revisamos las imágenes disponibles y calculamos los índices de su parcela.' }}</p><small>La primera consulta puede tardar unos minutos; los datos aparecerán aquí automáticamente.</small></div>
+            <div><strong>{{ imageryPreview.loading.value ? 'Buscando una imagen de su parcela' : 'Preparando sus capas satelitales' }}</strong><p>{{ imageryPreview.loading.value ? 'Buscamos imágenes útiles de su parcela.' : 'Revisamos las imágenes disponibles y calculamos los índices de su parcela.' }}</p><small>La primera consulta puede tardar unos minutos; los datos aparecerán aquí automáticamente.</small></div>
             <span class="satellite-loading-track" aria-hidden="true"><i /></span>
           </div>
           <p v-if="satelliteDisplay.message && satelliteBusy" class="spectral-progress">{{ satelliteDisplay.message }}</p>
           <p v-if="!spectralValues.length && satelliteProgress && analysis" class="spectral-progress">{{ satelliteProgress }}</p>
           <p v-else-if="!spectralValues.length && previewEnabled && !satelliteBusy">{{ satelliteDisplay.message || imageryPreview.state.value?.message || 'Delimite la parcela para iniciar su consulta satelital.' }}</p>
-          <p v-if="imageryPreview.error.value && previewEnabled" role="alert" class="spectral-warning">{{ imageryPreview.error.value }}</p>
-          <div v-if="spectralValues.length || imageryHistory.length>1" class="spectral-comparison-grid" :class="{'has-history':imageryHistory.length>1}">
-            <SpectralHistory v-if="imageryHistory.length>1" variant="modern" :scenes="imageryHistory" :selected-scene-id="spectralScene?.id" />
+          <p v-if="imageryPreview.error.value && previewEnabled" role="alert" class="spectral-warning">{{ technical ? imageryPreview.error.value : 'No pudimos actualizar la imagen. Puede intentarlo más tarde.' }}</p>
+          <ProducerSatelliteCards v-if="!technical && spectralScene" :scene="spectralScene" />
+          <div v-if="technical && (spectralValues.length || imageryHistory.length>1)" class="spectral-comparison-grid" :class="{'has-history':technical && imageryHistory.length>1}">
+            <SpectralHistory v-if="technical && imageryHistory.length>1" variant="modern" :scenes="imageryHistory" :selected-scene-id="spectralScene?.id" />
             <div class="spectral-evidence">
-              <div class="spectral-evidence-heading"><span class="spectral-evidence-label">INDICADORES DE LA CAPTURA</span></div>
-              <div v-if="spectralScene" class="spectral-meta"><span>Imagen: {{ dateLabel(spectralScene.captured_at) }}</span><span v-if="spectralScene.data_warning">{{ spectralScene.data_warning }}</span></div>
-              <div v-if="spectralValues.length" class="spectral-values">
+              <div class="spectral-evidence-heading"><span class="spectral-evidence-label">{{ technical ? 'INDICADORES DE LA CAPTURA' : 'IMAGEN DE SU PARCELA' }}</span></div><p v-if="!technical && spectralValues.length">La imagen está disponible. Al analizar la parcela verá qué merece atención y qué revisar.</p>
+              <div v-if="spectralScene" class="spectral-meta"><span>Imagen: {{ dateLabel(spectralScene.captured_at) }}</span><span v-if="spectralScene.quality?.valid_coverage_percentage != null">Cobertura válida del polígono: {{ Number(spectralScene.quality.valid_coverage_percentage).toLocaleString('es-PY', { maximumFractionDigits: 4 }) }}%{{ Number(spectralScene.quality.valid_coverage_percentage) < 100 ? ' · Las zonas sin datos no se evaluaron' : ' · Polígono completo a la resolución disponible' }}</span><span v-if="spectralScene.data_warning">{{ spectralScene.data_warning }}</span></div>
+              <div v-if="technical && spectralValues.length" class="spectral-values">
                 <div v-for="index in spectralValues" :key="index.key" class="spectral-value" :title="index.label + ': promedio válido de la parcela'">
                   <small>{{ index.title }} <abbr :title="'Índice ' + index.label">{{ index.label }}</abbr></small>
                   <strong>{{ formatSpectral(index.value) }}</strong>
@@ -1069,12 +1129,12 @@ onBeforeUnmount(() => {
               <p v-if="context?.satellite && spectralScene?.id !== context.satellite.id" class="spectral-progress">El análisis guardado usa la imagen del {{ dateLabel(context.satellite.captured_at) }}. Pulse Analizar para usar la selección actual.</p>
             </div>
           </div>
-          <p v-else-if="!satelliteBusy" class="spectral-empty">Todavía no hay índices confiables para mostrar. La disponibilidad depende de la fecha de paso del satélite, las nubes y el servicio Copernicus; no se mostrarán cifras inventadas.</p>
+          <p v-else-if="!satelliteBusy && !spectralScene" class="spectral-empty">Aún no hay una imagen útil. Las nubes pueden impedir ver el cultivo. Intente buscar otra imagen más adelante.</p>
           <div class="spectral-actions">
-            <p v-if="previewEnabled && imageryPreview.state.value?.message" role="status" class="spectral-progress">{{ imageryPreview.state.value.message }}</p>
-            <button type="button" class="btn btn-light latest-imagery-button" :disabled="satelliteQuerying || !!busy || agentsRunning" @click="consultLatestImagery"><RefreshCw :class="{ spin: satelliteQuerying }" />{{ satelliteQuerying ? 'Consultando imagen…' : 'Traer imágenes de Copernicus' }}</button>
-            <p v-if="!previewEnabled && savedImagery.message.value" role="status" class="spectral-progress">{{ savedImagery.message.value }}</p>
-            <p v-if="!previewEnabled && savedImagery.error.value" role="alert" class="spectral-warning">{{ savedImagery.error.value }}</p>
+            <p v-if="technical && previewEnabled && imageryPreview.state.value?.message" role="status" class="spectral-progress">{{ imageryPreview.state.value.message }}</p>
+            <button type="button" class="btn btn-light latest-imagery-button" :disabled="satelliteQuerying || !!busy || agentsRunning" @click="consultLatestImagery"><RefreshCw :class="{ spin: satelliteQuerying }" />{{ satelliteQuerying ? 'Consultando imagen…' : 'Buscar imágenes recientes' }}</button>
+            <p v-if="technical && !previewEnabled && savedImagery.message.value" role="status" class="spectral-progress">{{ savedImagery.message.value }}</p>
+            <p v-if="!previewEnabled && savedImagery.error.value" role="alert" class="spectral-warning">{{ technical ? savedImagery.error.value : 'No pudimos actualizar la imagen. Se conserva la imagen disponible.' }}</p>
           </div>
         </section>
         <p v-if="!mapGeometry" class="flow-hint">1. Dibuje el polígono de su parcela en el mapa para comenzar.</p>
@@ -1141,7 +1201,10 @@ onBeforeUnmount(() => {
             <span>Situación al {{ dateLabel(analysis.reference_at) }} · {{ context.crop.name }}</span>
             <span class="analyzed-period">Período analizado: {{ analysisHours }} horas</span>
           </header>
+          <ProducerParcelSummary v-if="!technical" :context="context" :level="window?.level" :missing-measurements="measurementMissingConditions.map(condition => condition.label)" :station-limitations="stationLimitations" :results="producerResults" :busy="!!busy" :current="currentSnapshot && spectralScene?.id === context.satellite?.id" @recommend="interpret('ORCHESTRATOR')" />
+          <ParcelInterpretation v-if="technical && chatVisibleResults('SATELLITE_ANALYSIS')" :result="chatVisibleResults('SATELLITE_ANALYSIS')" :technical="technical" />
           <div class="widget-grid steps-flow" aria-label="Resumen de la parcela">
+            <template v-if="technical">
             <section class="panel widget current-conditions" :class="{ 'widget-collapsed': collapsedWidgets[1] }">
               <button type="button" class="widget-kicker widget-collapse-toggle" :aria-expanded="!collapsedWidgets[1]" :aria-controls="`${widgetIdPrefix}-widget-1`" @click="toggleWidget(1)">
                 <span class="widget-title">1. Condiciones actuales</span>
@@ -1156,7 +1219,8 @@ onBeforeUnmount(() => {
                 :stale="window?.stations.find(item => item.station_id === row.station_id)?.stale"
                 :technical="technical"
               />
-              <template v-for="row in context.raw_readings" :key="`soil-${row.station_id}`"><div v-if="row.soil_tension || row.sensor_units?.soil_moisture_pct === 'cb'" class="soil-visible"><h3>Secado del suelo <InfoHint text="La tensión indica la fuerza que deben ejercer las raíces para extraer agua del suelo. No es lo mismo que humedad porcentual. Revise el rango calibrado para este sensor." /></h3><SoilTensionCard :tension="row.soil_tension" :station="row.name" :sampled-at="dateLabel(String(row.reading?.sampled_at || ''))" /></div></template>
+              <StationCapabilitySummary v-for="row in context.raw_readings.filter(row => row.capabilities)" :key="`capabilities-${row.station_id}`" :profile="row.capabilities!" :station="row.name" />
+              <template v-for="row in context.raw_readings" :key="`soil-${row.station_id}`"><p v-if="!technical && row.soil_tension">{{ row.name }}: {{ row.soil_tension.label }}. Confirme cómo está la tierra junto a las raíces.</p><div v-if="technical && (row.soil_tension || row.sensor_units?.soil_moisture_pct === 'cb')" class="soil-visible"><h3>Secado del suelo <InfoHint text="La tensión indica la fuerza que deben ejercer las raíces para extraer agua del suelo. No es lo mismo que humedad porcentual. Revise el rango calibrado para este sensor." /></h3><SoilTensionCard :tension="row.soil_tension" :station="row.name" :sampled-at="dateLabel(String(row.reading?.sampled_at || ''))" /></div></template>
               </div>
             </section>
             <section class="panel widget alert-widget" :class="[tone, { 'widget-collapsed': collapsedWidgets[2] }]" aria-label="Estado y condiciones de la alerta">
@@ -1194,9 +1258,9 @@ onBeforeUnmount(() => {
               </div>
               <p v-else class="condition-empty">No se registraron condiciones cumplidas con los valores que pudieron evaluarse.</p>
               <div v-if="missingConditions.length" class="missing-conditions">
-                <p class="condition-heading"><CircleHelp /> Condiciones pendientes de medir ({{ missingConditions.length }})</p>
+                <p class="condition-heading"><CircleHelp /> Condiciones no evaluables con los datos actuales ({{ missingConditions.length }})</p>
                 <div v-for="condition in missingConditions" :key="`${condition.station}-${condition.key}`" class="condition-evidence missing">
-                  <CircleHelp aria-hidden="true" /><div><strong>{{ condition.label }}</strong><small>{{ condition.station }} · Sin medición compatible</small></div>
+                  <CircleHelp aria-hidden="true" /><div><strong>{{ condition.label }}</strong><small>{{ condition.station }} · {{ condition.capability_label || 'Sin medición compatible' }}</small></div>
                 </div>
                 <p class="condition-note">{{ missingDataExplanation }}</p>
               </div>
@@ -1248,13 +1312,6 @@ onBeforeUnmount(() => {
                 Genere la interpretación para entender qué muestran el clima, el cultivo y la imagen,
                 qué merece atención y qué acciones conviene priorizar.
               </p>
-              <aside v-if="parcelGuidance?.status === 'completed' && parcelGuidance.field_review" class="field-review" aria-label="Zona sugerida para revisar en campo">
-                <h3>Una zona que conviene comprobar</h3>
-                <p>{{ parcelGuidance.field_review.reason }}</p>
-                <p><strong>Qué comprobar:</strong> {{ parcelGuidance.field_review.check }}</p>
-                <a :href="parcelGuidance.field_review.maps_url" target="_blank" rel="noopener noreferrer" class="btn btn-light"><MapPinned /> Ver ubicación para la revisión</a>
-                <small>Es una referencia para comprobar en campo, no un daño confirmado.</small>
-              </aside>
               <button class="btn btn-primary" :disabled="!!busy" @click="interpret('ORCHESTRATOR')">
                 <Bot /> {{ busy === 'ORCHESTRATOR' ? 'Interpretando…' : chatVisibleResults('ORCHESTRATOR') ? 'Actualizar recomendaciones' : 'Generar recomendaciones' }}
               </button>
@@ -1280,6 +1337,7 @@ onBeforeUnmount(() => {
               ><ParcelInterpretation :result="chatVisibleResults('WEATHER_ANALYSIS')" :technical="technical" />
               </div>
             </section>
+            </template>
             <section id="parcel-analysis-chat" class="panel widget chat whatsapp-chat" :class="{ 'widget-collapsed': collapsedWidgets[6] }" aria-label="Chat de FECOCLIMA IA"><button type="button" class="widget-kicker widget-collapse-toggle" :aria-expanded="!collapsedWidgets[6]" :aria-controls="`${widgetIdPrefix}-widget-6`" @click="toggleWidget(6)">
                 <span class="widget-title">6. Chatbot</span>
                 <span class="widget-collapse-action" aria-hidden="true">{{ collapsedWidgets[6] ? 'Mostrar' : 'Ocultar' }}<ChevronDown :class="{ collapsed: collapsedWidgets[6] }" /></span>
@@ -1334,6 +1392,12 @@ onBeforeUnmount(() => {
               </div>
             </section>
           </div>
+          <StationWeatherBulletins v-if="technical" :areas="weatherBulletinAreas" :disabled="!currentSnapshot || !!busy || agentsRunning" />
+          <section v-if="technical" class="report-panel" aria-label="Informe de consulta técnica">
+            <div><h2>Informe de consulta técnica realizada</h2><p>Evidencia observada, identificación de situación y sugerencia de acciones, con las imágenes y fuentes de esta consulta.</p></div>
+            <button type="button" class="btn btn-primary" :disabled="reportBusy || !!busy || agentsRunning" @click="downloadTechnicalReport"><Download />{{ reportBusy ? 'Preparando informe…' : 'Descargar informe técnico PDF' }}</button>
+            <p v-if="reportMessage" role="status" aria-live="polite">{{ reportMessage }}</p>
+          </section>
           </section>
         </template>
       </template>

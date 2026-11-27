@@ -8,6 +8,7 @@ const headline = computed(() => ({
   GRAVE: 'Conviene revisar el cultivo pronto',
   MODERADA: 'Hay señales que vale la pena vigilar',
   NINGUNA: 'No vemos señales de alerta en las lecturas',
+  EVALUACION_PARCIAL: 'Revisión con los datos de su estación',
   DATOS_INSUFICIENTES: 'Necesitamos más lecturas para orientarle',
 })[level.value] || 'Revise el estado de su cultivo')
 const date = computed(() => props.alert.evaluation_date

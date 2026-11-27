@@ -111,11 +111,13 @@ const geometry={type:'Polygon',coordinates:[[[-55.3,-25.3],[-54.7,-25.3],[-54.7,
 const station={id:'station-1',name:'Estación abierta',latitude:-25,longitude:-55,influence_geojson:geometry,influence_radius_m:30000,values:{temperature:27,rain:39,humidity:null},statuses:{temperature:'AVAILABLE',rain:'AVAILABLE',humidity:'NOT_REPORTED'},coverage_pct:{temperature:100,rain:100,humidity:0},latest_at:'2026-10-30T12:00:00Z',stale:false,altitude_m:100}
 const fixtureStations=[station,{...station,id:'station-2',name:'Segunda estación',longitude:-54.6,latitude:-24.8},{...station,id:'station-3',name:'Tercera estación',longitude:-55.3,latitude:-24.5},{...station,id:'station-missing',name:'Estación sin sensor',values:{temperature:null,rain:null,humidity:null}}]
 const snapshot={reference_at:'2026-10-30T12:00:00Z',from:'2026-10-27T12:00:00Z',window_hours:72,stations:fixtureStations,variables:[{id:'temperature',label:'Temperatura del aire',unit:'°C',minimum:10,maximum:40,available_stations:3,palette:['#2d668f','#bfdb91','#bd654e']},{id:'rain',label:'Lluvia acumulada (72 h)',unit:'mm',minimum:0,maximum:100,available_stations:3,palette:['#2d668f','#bfdb91','#bd654e']},{id:'humidity',label:'Humedad del aire',unit:'%',minimum:0,maximum:100,available_stations:2,palette:['#2d668f','#bfdb91','#bd654e']}],method:'IDW limitado a influencia',limitations:[],source_refresh:[]}
+const latestSnapshot={...snapshot,tile_key:'202611262330',window_hours:0,stations:fixtureStations.map(s=>({...s,values:s.id==='station-1'?{...s.values,temperature:31,rain:7}:s.values})),variables:snapshot.variables.map(v=>({...v,label:v.id==='rain'?'Lluvia · última lectura':v.label}))}
 let gets=0
 async function intercept(event){
  const url=new URL(event.request.url),path=url.pathname.split('/api/v1')[1]||'';calls.push({path,method:event.request.method,url:event.request.url})
  let value={},status=200,contentType='application/json'
  if(url.hostname==='services.arcgisonline.com'){contentType='image/png'}
+ else if(path==='/public/map/latest')value=latestSnapshot
  else if(path==='/public/stations')value=fixtureStations
  else if(path==='/public/parcels/browser-session')value={browser_id:'11111111-1111-4111-8111-111111111111',access_token:'fixture',limit:3}
  else if(path==='/public/parcels')value={items:[]}
@@ -169,19 +171,20 @@ try {
   await send('Page.navigate',{url:appUrl})
   await waitFor(()=>evaluate(`document.querySelectorAll('.regional-map .leaflet-marker-icon').length===4`),'station locations without analysis')
   assert.equal(calls.filter(c=>c.path==='/public/map/analyses'&&c.method==='POST').length,0,'No source refresh on opening')
+  await waitFor(()=>calls.some(c=>c.path.startsWith('/public/map/latest/')&&c.path.includes('/tiles/temperature/')),'continuous layer on opening without running a 72-hour analysis')
   assert(await evaluate(`document.querySelector('.regional-map .leaflet-tile').src.includes('${esriBasemap?'World_Imagery/MapServer/tile/':'s2cloudless_3857'}')`),'Configured satellite default')
   assert.equal(await evaluate(`document.querySelectorAll('.regional-map canvas').length`),0)
   await evaluate(`document.querySelector('.analyze').click()`)
   await waitFor(()=>evaluate(`document.querySelector('.map-panel').textContent.includes('3 de 4 estaciones')`),'72-hour snapshot')
   await waitFor(()=>calls.some(c=>c.path.includes('/tiles/temperature/')),'climate PNG layer')
-  await waitFor(()=>evaluate(`document.querySelector('[data-station-value="station-1"]')?.textContent.includes('27')`),'measured values shown on map markers')
-  assert(await evaluate(`!document.querySelector('[data-station-value="station-missing"]')&&!document.querySelector('.regional-map').textContent.includes('Sin lectura')`),'Stations without readings are omitted')
+  await waitFor(()=>evaluate(`document.querySelector('[data-station-value="station-1"]')?.textContent.includes('31')`),'measured values shown on map markers')
+  assert(await evaluate(`document.querySelector('[data-station-value="station-missing"]')?.textContent.includes('Sin lectura')`),'Stations without readings remain visible without invented values')
   assert(calls.some(c=>c.url.includes('domain=regional')&&c.url.includes('scale=relative')),'Default view compares regional differences')
   await evaluate(`document.querySelector('.leaflet-marker-icon').click()`)
-  await waitFor(()=>evaluate(`document.querySelector('.map-panel dl')?.textContent.includes('39')`),'station readings after clicking marker')
+  await waitFor(()=>evaluate(`document.querySelector('.map-panel dl')?.textContent.includes('7')`),'station readings after clicking marker')
   await evaluate(`(()=>{const select=[...document.querySelectorAll('.map-panel select')].find(s=>[...s.options].some(o=>o.value==='rain'));select.value='rain';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
-  await waitFor(()=>evaluate(`document.querySelector('[data-station-value="station-1"]')?.textContent.includes('39')`),'changing variable updates map values')
-  assert(await evaluate(`![...document.querySelectorAll('.map-panel select option')].some(o=>o.value==='humidity')`),'Variables with fewer than 3 stations are hidden')
+  await waitFor(()=>evaluate(`document.querySelector('[data-station-value="station-1"]')?.textContent.includes('7')`),'changing variable updates map values')
+  assert(await evaluate(`[...document.querySelectorAll('.map-panel select option')].some(o=>o.value==='humidity')`),'Latest readings remain selectable with fewer than three stations')
   assert(!calls.some(c=>c.path.includes('/tiles/humidity/')),'Missing sensor never produces a zero-valued raster')
   await evaluate(`(()=>{const select=[...document.querySelectorAll('.map-panel select')].find(s=>[...s.options].some(o=>o.value==='hillshade'));select.value='slope';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
   await waitFor(()=>evaluate(`document.querySelector('.layer-notice')?.textContent.includes('temporalmente')`),'terrain outage keeps map available')
@@ -202,5 +205,5 @@ try {
   assert(await evaluate(`document.documentElement.scrollWidth<=innerWidth+1`),'Mobile map fits the viewport')
   assert.equal(exceptions.length,0,exceptions.join('\n'))
   if(process.env.MAP_TEST_SCREENSHOT){const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.MAP_TEST_SCREENSHOT,Buffer.from(shot.data,'base64'))}
-  console.log(JSON.stringify({ok:true,webglDisabled:withoutWebGL,stations:true,snapshot72h:true,clickStation:true,missingSensor:true,terrainOutage:true,rivers:true,restoreWithoutSync:true,mobile:true,uncaughtExceptions:0},null,2))
+  console.log(JSON.stringify({ok:true,webglDisabled:withoutWebGL,stations:true,snapshot72h:true,latestReadings:true,clickStation:true,missingSensor:true,terrainOutage:true,rivers:true,restoreWithoutSync:true,mobile:true,uncaughtExceptions:0},null,2))
 } catch(error){console.error(error);if(socket?.readyState===WebSocket.OPEN)console.error(await evaluate(`document.body.innerText.slice(-4000)`));process.exitCode=1}finally{await cleanup()}

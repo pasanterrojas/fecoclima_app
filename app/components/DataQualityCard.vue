@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { StationScope } from '~/types/stationCapabilities'
 import { DatabaseZap, Info } from 'lucide-vue-next'
 
 defineProps<{
@@ -10,6 +11,7 @@ defineProps<{
     record_completeness_percentage?: number
     variable_completeness_percentage?: number
     missing_variables: string[]
+    station_scope?: StationScope[]
     outliers: number
     notes?: string[]
   }
@@ -29,7 +31,8 @@ defineProps<{
         <div class="bar variables"><span :style="{width:`${quality.variable_completeness_percentage ?? 0}%`} "/></div>
       </div>
       <p v-if="quality.missing_variables.length" class="notice notice-warning small"><b>Faltan estas mediciones:</b> {{ quality.missing_variables.join(', ') }}.</p>
-      <p v-else class="notice small">Hay lecturas para las condiciones necesarias.</p>
+      <p v-else-if="!quality.station_scope?.length" class="notice small">Hay lecturas para las condiciones necesarias.</p>
+      <p v-if="quality.station_scope?.length" class="notice small"><b>Alcance de esta estación:</b> {{ [...new Set(quality.station_scope.map(item => item.label))].join(', ') }} no se evalúan con la integración actual. Esto no indica una falla de transmisión.</p>
       <details><summary>Más detalles (i)</summary><p class="muted small">Lecturas fuera del rango esperado: {{ quality.outliers }}</p></details>
       <details v-if="quality.notes?.length" class="details"><summary><Info/> Cómo se interpreta</summary><ul><li v-for="note in quality.notes" :key="note">{{ note }}</li></ul></details>
       <WidgetExplanation :alert-id="alertId" :period="period || '72h'" widget="quality" :disabled="disabled" />

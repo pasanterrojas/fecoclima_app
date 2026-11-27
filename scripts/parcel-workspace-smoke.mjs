@@ -19,6 +19,9 @@ const esriBasemap = process.env.MAP_TEST_BASEMAP === 'esri'
 const nativeBasemapZoom = esriBasemap ? 19 : 14
 const withoutWebGL = process.env.MAP_TEST_DISABLE_WEBGL === '1'
 const technicalSources = process.env.MAP_TEST_TECHNICAL_SOURCES === '1'
+const producerView = process.env.MAP_TEST_PRODUCER_VIEW === '1'
+const producerPartial = process.env.MAP_TEST_PRODUCER_PARTIAL === '1'
+const contingency = process.env.MAP_TEST_CONTINGENCY === '1'
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 let chrome, profile, socket, targetId, cdpBase
 const pending = new Map()
@@ -115,6 +118,7 @@ const draft = {name:'Lote Norte',producer_name:'Productor de prueba',producer_do
 const spectralLegend={version:'client-annex-v1',source:'Anexo técnico del cliente',classes:[{label:'≤ 0,3',color:'#FF2200'},{label:'> 0,3 a 0,4',color:'#FF9900'},{label:'> 0,4 a 0,5',color:'#FFFF00'},{label:'> 0,5 a 0,6',color:'#7AAB00'},{label:'> 0,6',color:'#006100'}]}
 const reclLegend={...spectralLegend,formula:'B07 / B05 − 1',classes:spectralLegend.classes.map((entry,index)=>({...entry,label:index===0?'≤ 1':index===4?'> 4':`> ${index} a ${index+1}`}))}
 const spectralScene={index_legends:{ndvi:spectralLegend,recl:reclLegend},index_visual_versions:{ndvi:'client-annex-v1',recl:'client-annex-v1'},visual_grid:{output_resolution_m:5,native_resolution_m:[10,20]},id:'scene-test',captured_at:'2026-10-19T12:00:00Z',ndvi:0.25,indices:{ndvi:0.25,recl:4.5},index_images:{ndvi:'/public/test-scene/ndvi.png',recl:'/public/test-scene/ndvi.png'},image_available:false}
+if(producerView){ for(const key of ['ndre','savi','ndmi']){spectralScene.index_images[key]='/public/test-scene/ndvi.png';spectralScene.index_legends[key]=spectralLegend} }
 const spectralHistory=[spectralScene,{...spectralScene,id:'scene-before',captured_at:'2026-10-19T11:00:00Z',ndvi:0.45,indices:{ndvi:0.45}},{...spectralScene,id:'scene-september',captured_at:'2026-09-28T12:00:00Z'},{...spectralScene,id:'scene-expired',captured_at:'2026-09-20T12:00:00Z'}]
 const newestSpectralScene={...spectralScene,id:'scene-newest',captured_at:'2026-10-20T12:00:00Z',ndvi:0.65,indices:{ndvi:0.65}}
 const csrf = 'parcel-test-csrf'
@@ -136,6 +140,26 @@ function snapshot(){
  const alert={level:'MODERADA',conditions_met:3,conditions_total:6,confidence_pct:99,completion_percentage:100,conditions:[{key:'humidity',label:'Humedad relativa',status:'met',value:85,unit:'%'}],diseases:[]}
  const row={station_id:station.id,hours:72,samples:72,expected_samples:72,completeness_pct:100,values:{},rule_values:{},alert,quality:{completion_percentage:100,record_completeness_percentage:100,variable_completeness_percentage:100,missing_variables:[],outliers:0}}
  const result = {id:`analysis-${analyses}`,plot_id:parcel.id,created_at:'2026-10-19T12:05:00Z',reference_at:'2026-10-19T12:00:00Z',agent_results:{},context:{alert_scale:'six-conditions-v2',plot:parcel,crop:{id:'crop-1',code:'TRIGO',name:'Trigo'},station_influences:[{station_id:station.id,name:station.name,coverage_pct:100,distance_m:1250}],spatial_coverage_pct:100,raw_readings:[{station_id:station.id,name:station.name,reading:{sampled_at:'2026-10-19T12:00:00Z',temperature_c:25,humidity_pct:85,soil_moisture_pct:analyses===2?null:69,soil_temperature_c:22,rain_mm:2},sensor_units:{soil_moisture_pct:'cb'},soil_tension:analyses===2?null:{value:69,unit:'cb',position_pct:34.5,band_index:3,label:'Suelo seco',description:'Revise el suelo.',bands:[{min:0,max:10,label:'Suelo saturado',description:'Agua abundante',color:'#48a6d5'},{min:60,max:100,label:'Suelo seco',description:'Revise humedad',color:'#f49a40'}]}}],selected_window_hours:selectedPeriod,windows:{[selectedPeriod]:{hours:selectedPeriod,stations:[{...row,hours:selectedPeriod}],level:'MODERADA',representative_alert:alert}},phenology:{stage_name:'Vegetativo',days_after_planting:48,stage_progress_pct:45,timeline:[]},satellite:selectedAnalysisScene,satellite_selection:{mode:'selected',observation_id:selectedAnalysisScene.id},radar:null,inspection_point:{latitude:-25.3,longitude:-57.63,maps_url:'https://www.google.com/maps'},forecast:{status:'COMPLETED',provider:'FECOCLIMA_BLEND',days:[1,2,3].map(i=>({date:'2026-10-'+String(19+i),temperature_min_c:18,temperature_max_c:30,precipitation_mm:i*4,humidity_pct:70,variables:{precipitation_mm:{value:i*4,unit:'mm'},humidity_pct:{value:70,unit:'%'},wind_speed_ms:{value:2,unit:'m/s'}}}))},historical_regression:[],limitations:[]}}
+ if(producerView){result.context.producer_alert={level:'MODERADA',label:'Atención',color:'yellow',basis:'published_rules_with_measured_evidence'};result.context.soy_satellite_criteria={stage_differs_from_current:true,actionable:true};result.context.satellite_reference={eligible:true,status:'HISTORICAL_REFERENCE',max_age_days:45}}
+ if(producerPartial){
+  if(contingency) result.context.decision_support={revision:'parcel-contingency-v1',mode:'CONTINGENCY',title:'Su plan para revisar la parcela',summary:'Use la imagen y el pronóstico para organizar su próxima revisión.',actions:['Revise las zonas de menor vegetación.','Se prevé lluvia: compruebe el drenaje.'],sources:['Imagen satelital seleccionada del polígono','Pronóstico (estimación)'],signals:[],scope:'Orientación preventiva',risk_level:'EVALUACION_PARCIAL'}
+  result.context.windows[selectedPeriod].level='EVALUACION_PARCIAL'
+  result.context.windows[selectedPeriod].stations[0].alert.conditions=[{key:'leaf_wetness',label:'Mojado foliar igual o superior a 6 horas',status:'missing'},{key:'soil_tension',label:'Tensión del agua en el suelo',status:'missing'},{key:'soil_temperature',label:'Temperatura del suelo entre 15 y 25 °C',status:'missing'}]
+  result.context.satellite={...selectedAnalysisScene,quality:{valid_coverage_percentage:100}}
+  result.context.soy_satellite_criteria={stage_differs_from_current:true,actionable:false}
+  if(process.env.MAP_TEST_STATION_SCOPE==='1'){
+   const conditions=result.context.windows[selectedPeriod].stations[0].alert.conditions
+   for(const condition of conditions){condition.availability_kind='station_scope';condition.capability_label='La fuente no entrega valores; sensor sin confirmar'}
+   result.context.windows[selectedPeriod].stations[0].alert.station_scope=conditions.map((condition,i)=>({label:['Sensor de hojas','Agua en el suelo','Temperatura del suelo'][i],field:['leaf_sensor_value','soil_moisture_pct','soil_temperature_c'][i],state:'NOT_REPORTED'}))
+   result.context.windows[selectedPeriod].stations[0].quality.station_scope=result.context.windows[selectedPeriod].stations[0].alert.station_scope
+   result.context.windows[selectedPeriod].stations[0].quality.missing_variables=[]
+   result.context.raw_readings[0].capabilities={fields:{temperature_c:{label:'Temperatura del aire',state:'AVAILABLE',state_label:'Entrega datos',unit:'°C'},leaf_sensor_value:{label:'Sensor de hojas',state:'NOT_REPORTED',state_label:'La fuente no entrega valores; sensor sin confirmar',unit:'señal'}}}
+  }
+ }
+ if(process.env.MAP_TEST_STATION_BULLETIN==='1'){
+  const days=[1,2,3].map((i)=>({date:new Date(Date.now()+i*86400000).toISOString().slice(0,10),issued_at:new Date().toISOString(),temperature_min_c:18,temperature_max_c:30,variables:{precipitation_mm:{value:i*4,unit:'mm'},wind_speed_ms:{value:10,unit:'m/s'}}}))
+  result.context.forecast.stations=[{station_id:station.id,name:station.name,model_available:true,history_days:7,status:'COMPLETED',days},{station_id:'north-station',name:'Otra estación',model_available:false,history_days:7,status:'COMPLETED',days:days.map(d=>({...d,variables:{...d.variables,precipitation_mm:{value:50,unit:'mm'}}}))}]
+ }
  if(technicalSources){
   result.context.crop={id:'crop-1',code:'SOJA',name:'Soja'}
   result.context.phenology={stage_code:'R5',stage_name:'Llenado de granos R5',days_after_planting:48,stage_progress_pct:45,timeline:[]}
@@ -230,7 +254,7 @@ async function intercept(params,sessionId){
    else result={images_processed:true,messages:[{role:'user',content:'Así está mi cultivo'},{role:'assistant',content:'Recibí la fotografía.'}]}
   }
  }
- else if(path.endsWith('/interpret')){const {purpose,window_hours,view_mode}=JSON.parse(params.request.postData);interpretations.push(purpose);interpretationPeriods.push(window_hours);assert.equal(window_hours,selectedPeriod);result={purpose,window_hours,view_mode,status:'completed',markdown:`Agente ${purpose}: interpretación verificada`,sources:[{document:'Referencia de prueba.xlsx'}]}}
+ else if(path.endsWith('/interpret')){const {purpose,window_hours,view_mode}=JSON.parse(params.request.postData);interpretations.push(purpose);interpretationPeriods.push(window_hours);assert.equal(window_hours,selectedPeriod);result={purpose,window_hours,view_mode,status:'completed',markdown:`Agente ${purpose}: interpretación verificada`,sources:[{document:'Referencia de prueba.xlsx'}],...(producerView ? {field_review:{latitude:-25.3,longitude:-57.63,captured_at:selectedAnalysisScene.captured_at,reason:'El cultivo se ve menos fuerte en este lugar.',check:'Compare las hojas con las de plantas cercanas.',maps_url:'https://www.google.com/maps',...(purpose==='SATELLITE_ANALYSIS'?{latitude:-25.31,captured_at:'2020-01-01T00:00:00Z'}:{}),...(purpose==='PHENOLOGY_ANALYSIS'?{longitude:999}:{})}} : {})}}
  if(rawPath.startsWith('/public/parcels') && !path.endsWith('/browser-session') && method!=='OPTIONS'){
   assert.equal(Object.entries(params.request.headers).find(([key])=>key.toLowerCase()==='x-parcel-access')?.[1],'public-test-browser-capability')
  }
@@ -273,7 +297,66 @@ try {
   assert.equal(initialFit.zoom,nativeBasemapZoom,'A single station must not open at pixel-level zoom 21')
   assert.equal(exceptions.length,0,exceptions.join('\n'))
   console.log(JSON.stringify({ok:true,singleStation:true,initialZoom:initialFit.zoom,scopedMarkerLoaded:true,uncaughtExceptions:exceptions.length}))
+ } else if(producerPartial){
+  await waitFor(()=>evaluate(`!!document.querySelector('.producer-images')`),'parcel imagery available')
+  await evaluate(`document.querySelector('.analyze-map').click()`)
+  await waitFor(()=>interpretations.length===5,'partial assessment interpretations completed')
+  await waitFor(()=>evaluate(`document.querySelector('.state-card h2')?.textContent===${JSON.stringify(contingency?'Su plan para revisar la parcela':process.env.MAP_TEST_STATION_SCOPE==='1'?'Revisión con los datos disponibles':'Hay datos por completar')}`),'partial assessment reflects actual station capabilities')
+  if(contingency) assert(await evaluate(`document.querySelectorAll('.contingency-actions li').length===2 && document.querySelector('.state-card').textContent.includes('evaluación de enfermedades sigue siendo parcial')`),'contingency provides actions without declaring complete disease classification')
+  if(process.env.MAP_TEST_STATION_SCOPE==='1')assert(await evaluate(`!document.querySelector('.missing-measurements')&&!!document.querySelector('.station-scope-note')`),'unreported sensors are scope, not transmission failures')
+  else assert(await evaluate(`document.querySelector('.missing-measurements').textContent.includes('Tiempo con hojas mojadas')&&document.querySelector('.missing-measurements').textContent.includes('Temperatura del suelo')`),'names actual missing measurements simply')
+  assert(await evaluate(`document.querySelector('.satellite-available').textContent.includes('sí cubre toda su parcela')`),'missing station readings do not hide complete satellite coverage')
+  assert(await evaluate(`!document.querySelector('.visit-card').textContent.includes('etapa anterior del cultivo')&&!document.querySelector('.visit-button')&&!document.querySelector('.producer-alert')`),'stage changes do not block guidance and incomplete data does not invent locations or a traffic light')
+  assert(!await evaluate(`document.querySelector('.producer-summary').textContent.includes('Nos faltan datos')`))
+  assert.equal(exceptions.length,0,exceptions.join('\n'))
+  console.log(JSON.stringify({ok:true,producerPartial:true,missingMeasurements:true,satelliteEvidencePreserved:true,noInventedVisit:true,stationScope:process.env.MAP_TEST_STATION_SCOPE==='1'}))
+ } else if(producerView){
+  await waitFor(()=>evaluate(`document.querySelectorAll('.producer-images .image-grid article').length===3`),'three simple satellite cards')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.producer-images h4')].map(el=>el.textContent.trim())`),['Clorofila','NDVI','Vegetación'])
+  await evaluate(`document.querySelector('.analyze-map').click()`)
+  await waitFor(()=>evaluate(`!!document.querySelector('.producer-summary .visit-button')`),'validated inspection point in producer summary')
+  assert.equal(interpretations.length,5)
+  assert(await evaluate(`document.querySelector('.producer-alert.yellow')?.textContent.includes('Atención') && document.querySelector('.visit-card').textContent.includes('Referencia: imagen del')`),'verified yellow alert and dated visit survive a stage change')
+  assert(await evaluate(`!document.querySelector('.condition-meter')&&!document.querySelector('.water-balance')&&!document.querySelector('.spectral-values')`),'technical widgets are absent from producer view')
+  assert.equal(await evaluate(`document.querySelectorAll('.visit-button').length`),1,'duplicate, stale-image and invalid-coordinate points are not offered')
+  assert(await evaluate(`document.querySelector('.visit-button').href.includes('query=-25.3%2C-57.63')`),'Maps uses the validated coordinates')
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('.map-frame [data-layer]')].map(el=>el.dataset.layer).filter(key=>key!=='none').sort()`),['ndre','ndvi','savi'])
+  await send('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true})
+  await pause(300)
+  assert(await evaluate(`document.querySelector('.producer-summary').scrollWidth<=document.querySelector('.producer-summary').clientWidth+1`),'producer cards fit mobile screen')
+  if(process.env.MAP_TEST_SCREENSHOT){await evaluate(`document.querySelector('.producer-summary').scrollIntoView({block:'start'})`);const shot=await send('Page.captureScreenshot',{format:'png'});await writeFile(process.env.MAP_TEST_SCREENSHOT,Buffer.from(shot.data,'base64'))}
+  await evaluate(`[...document.querySelectorAll('.view-switch button')].find(el=>el.textContent==='Técnico').click()`)
+  await waitFor(()=>evaluate(`!!document.querySelector('.condition-meter')&&!document.querySelector('.producer-summary')`),'technical view keeps its detailed widgets')
+  await waitFor(()=>interpretations.length===10,'technical explanations have independent audience')
+  await waitFor(()=>evaluate(`!document.querySelector('.view-switch button').disabled`),'technical interpretations completed')
+  if(process.env.MAP_TEST_STATION_BULLETIN==='1'){
+   const before=interpretations.length, beforePreview=previewRequests
+   await waitFor(()=>evaluate(`!document.querySelector('.generate-weather-bulletin').disabled`),'station card has valid forecast and geometry')
+   await evaluate(`document.querySelector('.generate-weather-bulletin').click()`)
+   await waitFor(()=>evaluate(`!!document.querySelector('.bulletin-preview svg')`),'rendered station bulletin')
+   assert(await evaluate(`document.querySelector('.bulletin-preview').textContent.includes('24 mm')&&document.querySelector('.bulletin-preview').textContent.includes('36 km/h')`),'uses per-station rain and correctly converted mean wind')
+   await evaluate(`(()=>{const original=URL.createObjectURL;URL.createObjectURL=function(blob){if(blob.type==='image/png')window.__bulletinPng=blob;return original.call(this,blob)}})()`)
+   await evaluate(`document.querySelector('.download-weather-bulletin').click()`)
+   await waitFor(()=>evaluate(`window.__bulletinPng?.size>10000`),'PNG actually rendered by canvas')
+   const png=await evaluate(`new Promise(resolve=>{const reader=new FileReader();reader.onload=()=>resolve(reader.result.split(',')[1]);reader.readAsDataURL(window.__bulletinPng)})`)
+   const bytes=Buffer.from(png,'base64');assert.equal(bytes.readUInt32BE(16),1080);assert.equal(bytes.readUInt32BE(20),1350)
+   if(process.env.MAP_TEST_BULLETIN_PNG)await writeFile(process.env.MAP_TEST_BULLETIN_PNG,bytes)
+   await waitFor(()=>evaluate(`!document.querySelector('.download-weather-bulletin').disabled`),'PNG export completed')
+   await evaluate(`(()=>{const select=document.querySelector('.bulletin-form select');select.value='north-station';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+   await waitFor(()=>evaluate(`!document.querySelector('.bulletin-preview')`),'changing station invalidates old card')
+   await evaluate(`document.querySelector('.generate-weather-bulletin').click()`)
+   await waitFor(()=>evaluate(`document.querySelector('.bulletin-preview')?.textContent.includes('150 mm')`),'second station uses its own daily forecast')
+   assert.equal(interpretations.length,before,'generating and exporting cards makes no AI calls')
+   assert.equal(previewRequests,beforePreview,'generating and exporting cards makes no imagery calls')
+  }
+  await evaluate(`[...document.querySelectorAll('.view-switch button')].find(el=>el.textContent==='Productor').click()`)
+  await waitFor(()=>evaluate(`!!document.querySelector('.producer-summary .visit-button')`),'producer view restored')
+  await pause(300)
+  assert.equal(interpretations.length,10,'switching back reuses producer explanations')
+  assert.equal(exceptions.length,0,exceptions.join('\n'))
+  console.log(JSON.stringify({ok:true,producerView:true,mobile:true,inspectionLinks:true,independentAudiences:true,stationBulletin:process.env.MAP_TEST_STATION_BULLETIN==='1'}))
  } else {
+ await evaluate(`[...document.querySelectorAll('.view-switch button')].find(el=>el.textContent==='Técnico').click()`)
 
  assert(await evaluate(`document.querySelector('.analyze-map').textContent.trim()==='Análisis IA' && !document.querySelector('.last-analysis-time')`),'Initial analysis action is concise and has no fabricated timestamp')
  assert(await evaluate(`!document.body.innerText.includes('Ingresar para analizar')&&!document.body.innerText.includes('Inicie sesión como productor')`),'The public portal never asks for a login')
@@ -620,7 +703,8 @@ try {
  }
  if(technicalSources&&await evaluate(`!!document.querySelector('.steps-flow')`)){
   assert(await evaluate(`document.querySelector('.workspace-heading .parcel-station-summary')?.textContent.includes('Estación prueba')&&!document.querySelector('.influences-list')`),'Station attribution is beside the selected parcel, not below the map')
-  assert(await evaluate(`!document.querySelector('.sources-hint')&&![...document.querySelectorAll('summary')].some(s=>s.textContent==='Fuentes de trabajo de los agentes')`),'Producer view hides document sources')
+  await evaluate(`[...document.querySelectorAll('.view-switch button')].find(b=>b.textContent==='Productor').click()`)
+  await waitFor(()=>evaluate(`!!document.querySelector('.producer-summary')&&!document.querySelector('.sources-hint')`),'Producer view hides document sources')
   await evaluate(`[...document.querySelectorAll('.view-switch button')].find(b=>b.textContent==='Técnico').click()`)
   await waitFor(()=>evaluate(`!!document.querySelector('.sources-hint')&&[...document.querySelectorAll('summary')].some(s=>s.textContent==='Fuentes de trabajo de los agentes')`),'technical view shows agent and documentary sources')
   await evaluate(`[...document.querySelectorAll('.view-switch button')].find(b=>b.textContent==='Productor').click()`)

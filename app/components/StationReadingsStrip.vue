@@ -28,7 +28,7 @@ const metrics=computed(()=>[
  {key:'leaf_sensor_value',label:'Sensor de hoja',unit:props.observation.sensor_units?.leaf_sensor_value || 'señal',icon:Leaf,color:'mint'},
 ])
 // Show only fields the provider actually reports. Optional sensors are not 'missing' alerts.
-const reportedMetrics = computed(() => metrics.value.filter(metric => props.observation.reading?.[metric.key] !== null && props.observation.reading?.[metric.key] !== undefined && props.observation.reading?.[metric.key] !== '' && Number.isFinite(Number(props.observation.reading?.[metric.key]))))
+const reportedMetrics = computed(() => metrics.value.filter(metric => !['NOT_INSTALLED','NOT_INTEGRATED','MAPPING_PENDING'].includes(props.observation.capabilities?.fields?.[metric.key]?.state || '') && props.observation.reading?.[metric.key] !== null && props.observation.reading?.[metric.key] !== undefined && props.observation.reading?.[metric.key] !== '' && Number.isFinite(Number(props.observation.reading?.[metric.key]))))
 function number(value:unknown):string{
  if(value===null || value===undefined || value==='')return 'Sin dato'
  const parsed=Number(value)

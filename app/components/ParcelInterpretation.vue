@@ -16,6 +16,13 @@ const recoveryAction = computed(() => props.result?.purpose === 'WEATHER_ANALYSI
       result.status === 'completed' ? 'Interpretación de IA' : result.status === 'disabled' ? 'Interpretación desactivada' : 'Resumen basado en datos · IA no disponible'
     }}</small>
     <MarkdownContent :content="summary" />
+    <aside v-if="result.field_review" class="field-visit">
+      <strong>Un lugar para revisar</strong>
+      <p>{{ result.field_review.reason }}</p>
+      <p><strong>Qué comprobar:</strong> {{ result.field_review.check }}</p>
+      <a :href="result.field_review.maps_url" target="_blank" rel="noopener noreferrer" class="btn btn-light">Abrir ubicación en Google Maps</a>
+      <small>La imagen orienta la visita; confirme en campo antes de decidir un tratamiento.</small>
+    </aside>
     <p v-if="incomplete" class="incomplete-text" role="status">Esta explicación guardada quedó incompleta. {{ recoveryAction }}</p>
     <small v-if="technical && technicalHint" class="ai-limitation">{{ technicalHint }}</small>
     <div v-if="technical && sourceText" class="sources-hint"><span>Documentos consultados</span><InfoHint :text="sourceText" /></div>
@@ -27,6 +34,8 @@ const recoveryAction = computed(() => props.result?.purpose === 'WEATHER_ANALYSI
   display: grid;
   gap: 8px;
 }
+.field-visit { display: grid; gap: 8px; padding: 14px; background: #eef6ed; border-radius: 10px; }
+.field-visit p { margin: 0; }
 .ai-limitation { display: block; font-size: .74rem; line-height: 1.5; }
 .incomplete-text { padding: 10px 12px; border-radius: 9px; background: #fff3db; color: #684c14; font-size: .82rem; line-height: 1.5; }
 .sources-hint { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

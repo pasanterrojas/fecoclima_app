@@ -1,3 +1,4 @@
+import type { StationCapabilities, StationScope } from './stationCapabilities'
 export interface SpectralLegend {
   version: string
   classes: { lower_exclusive: number | null; upper_inclusive: number | null; color: string; label: string }[]
@@ -52,6 +53,8 @@ export interface MapStation {
   active?: boolean
 }
 export interface ParcelAlert {
+  station_scope?: StationScope[]
+  measurement_incidents?: StationScope[]
   assessment_status?: string
   conditions_evaluated?: number
   possible_levels?: string[]
@@ -67,6 +70,9 @@ export interface ParcelAlert {
     unit: string
     status: string
     explanation: string
+    availability_kind?: string
+    capability_state?: string
+    capability_label?: string
   }[]
   diseases?: { name: string; risk: string; reason: string; source?: string }[]
   simple_explanation?: string
@@ -79,15 +85,16 @@ export interface StationWindow {
   expected_samples: number
   completeness_pct: number
   stale: boolean
-  data_issues?: { code: string; variable?: string; message: string; action: string }[]
+  data_issues?: { code: string; variable?: string; message: string; action: string; kind?: string }[]
   condition_adaptations?: { condition: string; method: string; sensor_unit: string; original_unit: string; threshold_cb: number; message: string }[]
   values: Record<string, number | null>
   rule_values: Record<string, number | null>
   alert: ParcelAlert
-  quality?: { completion_percentage: number; record_completeness_percentage: number; variable_completeness_percentage: number; missing_variables: string[]; outliers: number; notes?: string[] }
+  quality?: { station_scope?: StationScope[]; completion_percentage: number; record_completeness_percentage: number; variable_completeness_percentage: number; missing_variables: string[]; outliers: number; notes?: string[] }
 }
 export interface Interpretation {
   field_review?: {
+    image_reference?: { status: string; warning?: string }
     maps_url: string
     latitude: number
     longitude: number
@@ -123,6 +130,13 @@ export interface ParcelAnalysis {
   created_at: string
   agent_results: Record<string, Interpretation>
   context: {
+    producer_alert?: { level: string; label: string; color: 'green' | 'yellow' | 'red'; basis: string } | null
+    satellite_reference?: { eligible: boolean; status: string; age_days?: number | null; max_age_days: number; warning?: string }
+    decision_support?: {
+      revision: string; mode: string; title: string; summary: string
+      signals: { text: string; kind: string; station_id?: string; value?: number | null; unit?: string | null }[]
+      actions: string[]; sources: string[]; scope: string; risk_level?: string | null
+    }
     alert_scale?: string
     selected_window_hours?: number
     plot: Parcel
@@ -133,6 +147,7 @@ export interface ParcelAnalysis {
       station_id: string
       name: string
       soil_tension?: SoilTension | null
+      capabilities?: StationCapabilities
       sensor_units?: Record<string, string>
       reading: Record<string, string | number | null> | null
     }[]
@@ -151,13 +166,16 @@ export interface ParcelAnalysis {
     water_balance?: WaterBalance
     reference_sources?: { document: string; sha256: string }[]
     documentary_monitoring?: { name: string; status: string; document: string; page_or_section: string; evidence: string; symptoms?: string[]; inspection?: string[] }[]
+    soy_satellite_criteria?: { stage_differs_from_current?: boolean; actionable?: boolean }
     satellite: SpectralVisualization & {
       id: string
       source_url?: string
       captured_at: string
+      data_is_stale?: boolean
       ndvi?: number
       ndmi?: number
       ndwi?: number
+      coverage_selected_at?: string | null
       quality?: Record<string, unknown>
       image_available?: boolean
       index_images?: Record<string, string | null>
@@ -170,7 +188,8 @@ export interface ParcelAnalysis {
       latitude: number
       longitude: number
       method: string
-      maps_url: string
+      image_reference?: { status: string; warning?: string }
+    maps_url: string
       reason?: string
     }
     forecast: ParcelForecast
@@ -232,6 +251,7 @@ export interface PredictionVariable {
 }
 export interface PredictionDay {
   date: string
+  issued_at?: string
   temperature_min_c: number | null
   temperature_max_c: number | null
   precipitation_mm: number | null

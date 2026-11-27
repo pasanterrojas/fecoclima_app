@@ -100,6 +100,11 @@ const stationGuid = 'C2694D32-5A4B-48C0-A3B6-8345D9E4935B'
 const defaultEndpoint = 'https://fecoclima.fecoprod.com.py/clima/api/estacion/lectura-guid-por-periodo/{guid}/{year}/{month_from}/{month_to}'
 let captured
 let reportGenerated = false
+let inventorySaved=0
+let inventory={manufacturer:'',model:'',sensors:{}}
+let fieldMapping={}
+const capabilityProfile=()=>({checked_at:new Date().toISOString(),sample_count:100,fields:{temperature_c:{field:'temperature_c',label:'Temperatura del aire',source_field:'temp',unit:'°C',state:'AVAILABLE',state_label:'Entrega datos',valid_count:100,sample_count:100},soil_temperature_c:{field:'soil_temperature_c',label:'Temperatura del suelo',source_field:'temperaturaSuelo',unit:'°C',state:inventory.sensors.soil_temperature_c==='not_installed'?'NOT_INSTALLED':'NOT_REPORTED',state_label:inventory.sensors.soil_temperature_c==='not_installed'?'Sensor no instalado (confirmado)':'La fuente no entrega valores; sensor sin confirmar',valid_count:0,sample_count:100}}})
+
 const csrfToken = 'station-smoke-csrf'
 let csrfChecks = 0
 async function intercept(params) {
@@ -113,6 +118,12 @@ async function intercept(params) {
   if (path === '/auth/login' || path === '/auth/me') payload = {id:'admin', email:'test@example.com', name:'Prueba', role:'superadmin'}
   else if (path === '/auth/session') payload = {user:{id:'admin',name:'Prueba',email:'test@example.com',role:'superadmin'},refresh_available:false}
   else if (path === '/forecasts/verification') payload={items:[{id:'prediction-test',station_id:'station-test',station_name:'Estación de prueba',target_date:'2026-10-30',issued_at:'2026-10-29T20:00:00Z',verified_at:'2026-10-31T09:00:00Z',predicted:{date:'2026-10-30',variables:{precipitation_mm:{value:12,unit:'mm',method:'combined',history_days:7}}},observed:{precipitation_mm:9},observation_coverage:{precipitation_mm:1}}],total:1,schedule:{hour:6,minute:0,timezone:'America/Asuncion'}}
+  else if (path === '/stations/capabilities/audit')payload={items:stations.map(station=>({station_id:station.id,status:'RECENT_AUDIT_REUSED'}))}
+  else if (path === '/stations/capabilities')payload={items:stations.map(station=>({station_id:station.id,name:station.name,active:true,profile:capabilityProfile()}))}
+  else if (path === '/stations/station-test/capabilities'){
+   if(params.request.method==='PUT'){const body=JSON.parse(params.request.postData);inventorySaved++;inventory=body;fieldMapping=body.field_mapping || {}}
+   payload={profile:capabilityProfile(),inventory,field_mapping:fieldMapping,requires_sync:false,variables:[{field:'temperature_c',source_field:'temp',label:'Temperatura del aire',unit:'°C'},{field:'soil_temperature_c',source_field:'temperaturaSuelo',label:'Temperatura del suelo',unit:'°C'}]}
+  }
   else if (path === '/stations/location/resolve') payload = {latitude:-26.1585,longitude:-55.2722,altitude_m:320,country:'Paraguay',department:'Alto Paraná',district:'Raúl Peña',locality:'Centro',warnings:[],sources:[]}
   else if (path === '/stations' && params.request.method === 'POST') {captured = JSON.parse(params.request.postData);payload={...captured,id:'station-test',code:'EST-TEST'};stations.push(payload)}
   else if (path === '/stations') payload = {items:stations,limit:250,offset:0}
@@ -174,8 +185,22 @@ try {
   assert.equal(captured.code,null);assert.equal(captured.latitude,-26.1585);assert.equal(captured.influence_radius_m,5000);assert.equal(captured.active,true);assert.equal(captured.source_type,'FECOCLIMA_API')
   await waitFor(()=>evaluate(`location.pathname.endsWith('/estaciones/station-test') && document.querySelector('.station-form')`),'saved station detail')
   assert.equal(await evaluate(`document.querySelector('.station-form input[type=url]').value`),captured.endpoint_url,'Editing preserves the saved station URL')
+  if(process.env.MAP_TEST_SENSOR_CAPABILITIES==='1'){
+   await evaluate(`[...document.querySelectorAll('.detail-tabs button')].find(button=>button.textContent==='Sensores y capacidades').click()`)
+   await waitFor(()=>evaluate(`document.querySelector('.sensor-capabilities table')?.textContent.includes('sensor sin confirmar')`),'per-station capability evidence visible')
+   await evaluate(`(()=>{const input=document.querySelector('.hardware-fields input');input.value='Marca confirmada';input.dispatchEvent(new Event('input',{bubbles:true}));const select=document.querySelectorAll('.sensor-capabilities table select')[1];select.value='not_installed';select.dispatchEvent(new Event('change',{bubbles:true}))})()`)
+   await evaluate(`[...document.querySelectorAll('.sensor-capabilities button')].find(button=>button.textContent.includes('Guardar inventario')).click()`)
+   await waitFor(()=>inventorySaved===1,'inventory saved with CSRF')
+   await waitFor(()=>evaluate(`document.querySelector('.sensor-capabilities table')?.textContent.includes('Sensor no instalado (confirmado)')`),'explicit inventory distinct from inferred absence')
+   assert.equal(inventory.manufacturer,'Marca confirmada')
+  }
   await evaluate(`document.querySelector('.back-link').click()`)
   await waitFor(()=>evaluate(`!document.querySelector('.station-form') && document.querySelector('table').textContent.includes('Estación de prueba')`),'saved station list')
+  if(process.env.MAP_TEST_SENSOR_CAPABILITIES==='1'){
+   await waitFor(()=>evaluate(`document.querySelector('.capabilities-audit table')?.textContent.includes('Estación de prueba')`),'all-station capabilities summary')
+   await evaluate(`document.querySelector('.capabilities-audit button').click()`)
+   await waitFor(()=>evaluate(`document.querySelector('.capabilities-audit').textContent.includes('Se reutilizó')`),'repeat audits reuse fresh source checks')
+  }
   await evaluate(`[...document.querySelectorAll('aside a')].find(a=>a.textContent.includes('Dashboard')).click()`)
   await waitFor(()=>evaluate(`document.querySelector('.station-overview')?.textContent.includes('1 estaciones')`),'dashboard refresh')
   await waitFor(()=>evaluate(`(() => {const shell=document.querySelector('.station-overview .world-map-shell');return shell && !shell.querySelector('.map-loading') && !!shell.querySelector('.leaflet-container .leaflet-tile-pane')})()`),'dashboard map rendering',45000)
@@ -190,6 +215,6 @@ try {
   assert(await evaluate(`document.querySelector('.prediction-audit table').textContent.includes('Valor predicho')&&document.querySelector('.prediction-audit table').textContent.includes('Valor obtenido')`),'Forecast audit keeps predicted and observed columns')
   assert(await evaluate(`document.querySelector('.prediction-audit table').textContent.includes('12 mm')&&document.querySelector('.prediction-audit table').textContent.includes('9 mm')`),'Predictions and measured values displayed separately')
   assert.equal(exceptions.length,0,exceptions.join('\n'))
-  console.log(JSON.stringify({ok:true,loginMocked:true,stationForm:true,mapsImport:true,optionalCode:true,save:true,dashboard:true,consultationReports:true,uncaughtExceptions:0}))
+  console.log(JSON.stringify({ok:true,loginMocked:true,stationForm:true,sensorCapabilities:process.env.MAP_TEST_SENSOR_CAPABILITIES==='1',mapsImport:true,optionalCode:true,save:true,dashboard:true,consultationReports:true,uncaughtExceptions:0}))
 } catch(error){console.error(error);try{console.error(await evaluate(`({url:location.href,text:document.body.innerText.slice(0,2500),vue:!!document.querySelector('#__nuxt')?.__vue_app__,nuxt:!!window.$nuxt,scripts:[...document.scripts].map(s=>s.src)})`));console.error(exceptions)}catch{}process.exitCode=1}
 finally{await cleanup()}

@@ -40,3 +40,10 @@ assert.equal(resolveImageryScene([...sameDay].reverse(), '').id, 'newest', 'Auto
 assert.equal(resolveImageryScene(sameDay, 'earlier').id, 'earlier', 'Explicit selection retains its image and capture instant')
 assert.equal(resolveImageryScene(sameDay, 'expired').id, 'newest')
 console.log('Same-day capture labels, identical instants, viewer timezone and automatic scene identity verified.')
+
+const coverageScenes = [
+  { id:'new-partial', captured_at:'2026-11-25T10:00:00Z' },
+  { id:'clear', captured_at:'2026-11-20T10:00:00Z', coverage_selected_at:'2026-11-26T12:00:00Z' },
+]
+assert.equal(resolveImageryScene(coverageScenes, '').id, 'clear', 'Automatic selection keeps the clear scene recommended by the server')
+assert.equal(resolveImageryScene(coverageScenes, 'new-partial').id, 'new-partial', 'Manual inspection still permits a newer partial capture')

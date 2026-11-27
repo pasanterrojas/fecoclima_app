@@ -1,4 +1,5 @@
-export type AlertLevel = 'NINGUNA' | 'MODERADA' | 'GRAVE' | 'DATOS_INSUFICIENTES'
+import type { StationCapabilities, StationScope } from './stationCapabilities'
+export type AlertLevel = 'NINGUNA' | 'MODERADA' | 'GRAVE' | 'DATOS_INSUFICIENTES' | 'EVALUACION_PARCIAL'
 
 export interface Station {
   id: string
@@ -408,6 +409,7 @@ export interface YearComparison {
 }
 
 export interface DashboardResponse {
+  capabilities?: StationCapabilities
   station: Station
   crop: Crop
   planting_date: string
@@ -434,6 +436,7 @@ export interface DashboardResponse {
     record_completeness_percentage?: number
     variable_completeness_percentage?: number
     missing_variables: string[]
+    station_scope?: StationScope[]
     outliers: number
     notes?: string[]
   }

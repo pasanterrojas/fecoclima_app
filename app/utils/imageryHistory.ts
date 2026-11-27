@@ -1,10 +1,10 @@
 /** A rolling display window; stored observations are never removed here. */
-export function recentImageryScenes<T extends { id: string; captured_at: string }>(scenes: T[]): T[] {
+export function recentImageryScenes<T extends { id: string; captured_at: string; coverage_selected_at?: string | null }>(scenes: T[]): T[] {
   const unique = new Map<string, T>()
   for (const scene of scenes) {
     if (!unique.has(scene.id) && Number.isFinite(Date.parse(scene.captured_at))) unique.set(scene.id, scene)
   }
-  return [...unique.values()].sort((a, b) => Date.parse(b.captured_at) - Date.parse(a.captured_at)).slice(0, 3)
+  return [...unique.values()].sort((a, b) => (Date.parse(b.coverage_selected_at || '') || 0) - (Date.parse(a.coverage_selected_at || '') || 0) || Date.parse(b.captured_at) - Date.parse(a.captured_at)).slice(0, 3)
 }
 
 /** Preserve real capture instants; distinguish acquisitions sharing a calendar day. */
@@ -23,7 +23,7 @@ export function imagerySceneLabels(scenes: { id: string; captured_at: string }[]
   }))
 }
 
-/** The automatic option and its label must resolve to the same newest scene. */
-export function resolveImageryScene<T extends { id: string; captured_at: string }>(scenes: T[], selectedId: string): T | undefined {
+/** Prefer the server's coverage selection; explicit user choices keep their actual date. */
+export function resolveImageryScene<T extends { id: string; captured_at: string; coverage_selected_at?: string | null }>(scenes: T[], selectedId: string): T | undefined {
   return scenes.find(scene => scene.id === selectedId) || recentImageryScenes(scenes)[0]
 }

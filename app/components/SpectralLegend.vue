@@ -6,10 +6,10 @@ const explanation = computed(() => spectralDescriptions[props.indexName.toLowerC
 </script>
 <template>
   <section class="spectral-legend" :aria-label="`Escala de ${indexName.toUpperCase()}`">
-    <div class="legend-heading"><b>{{indexName.toUpperCase()}} · Escala fija</b><span>Cinco categorías · misma escala entre fechas</span></div>
+    <div class="legend-heading"><b>{{technical ? indexName.toUpperCase() + ' · Escala fija' : indexName === 'ndre' ? 'Clorofila' : indexName === 'savi' ? 'Vegetación' : 'NDVI'}}</b><span v-if="technical">Cinco categorías · misma escala entre fechas</span></div>
     <ol><li v-for="item in legend.classes" :key="item.label"><i :style="{backgroundColor:item.color}" /><span>{{item.label}}</span></li></ol>
     <p v-if="technical && legend.formula">{{legend.formula}} <a v-if="legend.formula_source" :href="legend.formula_source" target="_blank" rel="noopener noreferrer">Referencia</a></p>
-    <p class="index-explanation">{{ explanation }}</p>
+    <p v-if="technical" class="index-explanation">{{ explanation }}</p>
     <small v-if="technical && grid">Salida remuestreada ≈ {{grid.output_resolution_m}} m · bandas nativas de {{grid.native_resolution_m.join('–')}} m. El remuestreo no agrega detalle al sensor.</small>
   </section>
 </template>

@@ -293,6 +293,8 @@ onMounted(async () => {
           <details v-if="dashboard.source_sync?.error"><summary>Detalle técnico (i)</summary><small>{{ dashboard.source_sync.error }}</small></details>
         </div>
 
+        <StationCapabilitySummary v-if="!simpleView && dashboard.capabilities" :profile="dashboard.capabilities" :station="dashboard.station.name" />
+        <StationWeatherBulletins v-if="!simpleView" :areas="[{ station: { ...dashboard.station, influence_geojson: stations.find(row => row.id === dashboard!.station.id)?.influence_geojson || dashboard.station.influence_geojson }, days: dashboard.forecast, source: dashboard.forecast_status?.provider || 'Open-Meteo' }]" :disabled="analysisDirty || analyzing" />
         <section v-if="simpleView" class="section-block"><ProducerWeatherCard :dashboard="dashboard" :period="selection.period" :disabled="analysisDirty" /></section>
         <section v-else class="grid metrics-grid"><WeatherMetricCard v-for="metric in dashboard.metrics" :key="metric.key" :metric="metric" :alert-id="dashboard.alert.evaluation_id" :period="selection.period" :disabled="analysisDirty" /></section>
         <section v-if="simpleView" class="grid grid-2 major-grid"><ProducerAlertCard :alert="dashboard.alert" :period="selection.period" :disabled="analysisDirty" /><PhenologyStatusCard :data="dashboard.phenology" :crop-name="dashboard.crop.name" :alert-id="dashboard.alert.evaluation_id" :period="selection.period" :disabled="analysisDirty" /></section>

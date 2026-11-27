@@ -17,9 +17,15 @@ assert.equal(imageryStatus('PROCESSING',true,false,false,'').busy,false)
 assert.equal(imageryStatus('PROCESSING',true,true,false,'').busy,false)
 assert.match(imageryStatus('PROCESSING',true,false,false,'').message,/ya están disponibles/)
 assert.equal(imageryStatus('PROCESSING',false,false,false,'').busy,true)
+assert.equal(imageryStatus('FAILED',false,false,false,'').label,'No se pudo consultar')
+assert.equal(imageryStatus('UNAVAILABLE',false,false,false,'').label,'No se pudo consultar')
+assert.equal(imageryStatus('NO_VALID_SCENE',false,false,false,'').label,'Sin escena válida')
+assert.equal(imageryStatus('FAILED',true,false,false,'').label,'Datos disponibles')
 const queue=[],delays=[]
+const imageryHistory=await compile('../app/utils/imageryHistory.ts')
 let calls=0,failNext=false
 const {useParcelImagery}=await compile('../app/composables/useParcelImagery.ts',{
+ require:name=>{if(name==='~/utils/imageryHistory')return imageryHistory;throw Error(`Unexpected import: ${name}`)},
  ref:value=>({value}),computed:fn=>({get value(){return fn()}}),watch:()=>{},onBeforeUnmount:()=>{},
  setTimeout:(fn,delay)=>{queue.push(fn);delays.push(delay);return queue.length},clearTimeout:()=>{},
  usePublicParcelApi:()=>({request:async()=>{calls++;if(failNext){failNext=false;throw Error('network')};return {id:'preview',status:'PROCESSING',satellite:null,history:[]}}}),

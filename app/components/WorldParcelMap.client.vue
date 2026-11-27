@@ -12,7 +12,7 @@ const props = defineProps<{
   modelValue: Geometry | null; stations: MapStation[]; parcels?: MapParcel[]; selectedParcelId?: string
   parcelColor?: string; selectionDisabled?: boolean; coverage?: number | null
   imagery?: SpectralVisualization & { captured_at: string; index_images?: Record<string,string|null> } | null
-  imageryScenes?: {id:string;captured_at:string}[]; selectedImageryId?: string; imageryHistoryLoading?: boolean
+  imageryScenes?: {id:string;captured_at:string;coverage_selected_at?:string|null}[]; selectedImageryId?: string; imageryHistoryLoading?: boolean
   initialStationView?: boolean; stationClimate?: boolean; technical?: boolean; overview?: boolean; readOnly?: boolean; confirmClear?: boolean; beforeClear?:()=>Promise<boolean>; clearMessage?: string
 }>()
 const emit = defineEmits<{ 'update:modelValue':[geometry:Geometry|null]; drawn:[geometry:Geometry|null]; 'select-parcel':[id:string]; 'select-imagery':[id:string] }>()
@@ -50,7 +50,7 @@ const controlsOpen=ref(true),sidebarHidden=ref(false),controlsTab=ref<'map'|'cop
 const sidebarId=useId(),styleChoice=ref<'satellite'|'streets'>('satellite')
 const showInfluence=ref(true),showLabels=ref(true),scrollZoomEnabled=ref(false),locating=ref(false)
 const imageryIndex=ref('rgb'),imageryOpacity=ref(.75)
-const availableImagery=computed(()=>Object.entries(props.imagery?.index_images||{}).filter(([,url])=>!!url).map(([key])=>key))
+const availableImagery=computed(()=>Object.entries(props.imagery?.index_images||{}).filter(([key,url])=>!!url && (props.technical !== false || ['ndre','ndvi','savi'].includes(key))).map(([key])=>key))
 const activeLegend=computed(()=>props.imagery?.index_legends?.[imageryIndex.value])
 const imageryNames:Record<string,string>={rgb:'Color real',ndvi:'NDVI',ndre:'NDRE',ndmi:'NDMI',ndwi:'NDWI',evi:'EVI',savi:'SAVI',gndvi:'GNDVI',nbr:'NBR',msi:'MSI',recl:'ReCl'}
 const imageryLabels:Record<string,string>={rgb:'Color real',ndvi:'Vegetación',ndre:'Clorofila',ndmi:'Humedad vegetal',ndwi:'Agua en superficie',evi:'Vegetación densa',savi:'Vegetación y suelo',gndvi:'Verdor',nbr:'Cobertura vegetal',msi:'Señal de sequedad',recl:'Clorofila'}
@@ -79,12 +79,12 @@ onMounted(()=>{controlsOpen.value=window.matchMedia('(min-width:1024px)').matche
     <details class="map-controls-menu unified-map-controls" :open="controlsOpen" @toggle="controlsOpen = ($event.target as HTMLDetailsElement).open">
       <summary>
         <span class="controls-menu-title"><span class="controls-title-icon"><SlidersHorizontal aria-hidden="true" /></span><span><strong>{{stationMode?'Vista estaciones':'Controles del mapa'}}</strong><small>{{stationMode?'Valores de las últimas 72 horas':'Vista del mapa · Capas Copernicus'}}</small></span></span>
-        <span class="controls-current"><span>{{ stationMode ? stationVariable?.label : basemapLabel }}<template v-if="!stationMode && imageryIndex && availableImagery.length"> · {{ imageryNames[imageryIndex] }}</template></span><ChevronDown class="controls-chevron" aria-hidden="true" /></span>
+        <span class="controls-current"><span>{{ stationMode ? stationVariable?.label : basemapLabel }}<template v-if="!stationMode && imageryIndex && availableImagery.length"> · {{ technical ? imageryNames[imageryIndex] : imageryIndex === 'ndvi' ? 'NDVI' : imageryIndex === 'ndre' ? 'Clorofila' : 'Vegetación' }}</template></span><ChevronDown class="controls-chevron" aria-hidden="true" /></span>
       </summary>
       <div class="controls-body">
         <div v-show="!stationMode" class="controls-tabs" role="group" aria-label="Controles del mapa y Copernicus">
           <button type="button" :class="{ active: controlsTab === 'map' }" :aria-pressed="controlsTab === 'map'" @click="controlsTab = 'map'"><MapIcon aria-hidden="true" /><span>Vista del mapa</span></button>
-          <button type="button" :class="{ active: controlsTab === 'copernicus' }" :aria-pressed="controlsTab === 'copernicus'" @click="controlsTab = 'copernicus'"><Layers aria-hidden="true" /><span>Capas Copernicus</span><span v-if="availableImagery.length" class="layer-count">{{ availableImagery.length }}</span></button>
+          <button type="button" :class="{ active: controlsTab === 'copernicus' }" :aria-pressed="controlsTab === 'copernicus'" @click="controlsTab = 'copernicus'"><Layers aria-hidden="true" /><span>{{ technical ? 'Capas Copernicus' : 'Ver mi cultivo' }}</span><span v-if="availableImagery.length" class="layer-count">{{ availableImagery.length }}</span></button>
         </div>
         <section v-show="controlsTab === 'map'" class="map-controls-content" aria-label="Vista y navegación del mapa">
           <div v-show="!stationMode" class="controls-section basemap-section">
@@ -112,7 +112,7 @@ onMounted(()=>{controlsOpen.value=window.matchMedia('(min-width:1024px)').matche
         <label v-if="imageryScenes !== undefined" class="map-scene-selector">
           <span><Satellite aria-hidden="true" /> Fecha de la imagen</span>
           <select class="select" aria-label="Imagen satelital del mapa" :value="selectedImageryId === recentScenes[0]?.id ? '' : selectedImageryId || ''" :disabled="!recentScenes.length || selectionDisabled" @change="emit('select-imagery', ($event.target as HTMLSelectElement).value)">
-            <option value="">{{ recentScenes.length ? `Más reciente · ${sceneLabel(recentScenes[0]!)}` : imageryHistoryLoading ? 'Consultando fechas…' : 'Sin imágenes disponibles' }}</option>
+            <option value="">{{ recentScenes.length ? `${recentScenes[0]?.coverage_selected_at ? 'Mejor cobertura' : 'Más reciente'} · ${sceneLabel(recentScenes[0]!)}` : imageryHistoryLoading ? 'Consultando fechas…' : 'Sin imágenes disponibles' }}</option>
             <optgroup v-for="month in imageryMonths" :key="month.label" :label="month.label">
               <option v-for="scene in month.scenes" :key="scene.id" :value="scene.id">{{ sceneLabel(scene) }}</option>
             </optgroup>
@@ -124,7 +124,7 @@ onMounted(()=>{controlsOpen.value=window.matchMedia('(min-width:1024px)').matche
               <div class="layer-selection-heading"><h3><Layers aria-hidden="true" /> Qué quiere observar</h3><small v-if="imagery">Imagen del {{ sceneLabel(imagery) }}</small></div>
               <div class="imagery-options" role="group" aria-label="Índice satelital">
                 <button type="button" :class="{active:!imageryIndex}" :aria-pressed="!imageryIndex" data-layer="none" @click="imageryIndex=''"><EyeOff aria-hidden="true" /><span><b>Sin capa</b><small>Solo el mapa de fondo</small></span><Check v-if="!imageryIndex" class="layer-check" aria-hidden="true" /></button>
-                <button v-for="key in availableImagery" :key="key" type="button" :data-layer="key" :class="{active:imageryIndex===key}" :aria-pressed="imageryIndex===key" @click="imageryIndex=key"><component :is="imageryIcon(key)" aria-hidden="true" /><span><b>{{ imageryLabels[key] || key.toUpperCase() }}</b><small>{{ key === 'rgb' ? 'Vista natural' : imageryNames[key] || key.toUpperCase() }}</small></span><Check v-if="imageryIndex===key" class="layer-check" aria-hidden="true" /></button>
+                <button v-for="key in availableImagery" :key="key" type="button" :data-layer="key" :class="{active:imageryIndex===key}" :aria-pressed="imageryIndex===key" @click="imageryIndex=key"><component :is="imageryIcon(key)" aria-hidden="true" /><span><b>{{ !technical && key === 'ndvi' ? 'NDVI' : !technical && key === 'savi' ? 'Vegetación' : imageryLabels[key] || key.toUpperCase() }}</b><small v-if="technical">{{ key === 'rgb' ? 'Vista natural' : imageryNames[key] || key.toUpperCase() }}</small></span><Check v-if="imageryIndex===key" class="layer-check" aria-hidden="true" /></button>
               </div>
               <label class="imagery-opacity"><span>Visibilidad de la capa</span><input v-model.number="imageryOpacity" :disabled="!imageryIndex" type="range" min="0" max="1" step="0.05" aria-label="Opacidad de la capa Copernicus"><output>{{Math.round(imageryOpacity*100)}}%</output></label>
               <small class="opacity-help">Reduzca la visibilidad para ver el mapa debajo de la capa.</small>

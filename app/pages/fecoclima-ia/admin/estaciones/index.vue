@@ -40,6 +40,7 @@ onMounted(load)
       <tr v-for="station in filtered" :key="station.id"><td><NuxtLink class="record-link" :to="`/fecoclima-ia/admin/estaciones/${station.id}`">{{ station.name }}</NuxtLink><small class="muted">{{ station.external_guid || 'Sin GUID' }}</small></td><td>{{ [station.department, station.district, station.locality].filter(Boolean).join(' · ') || 'Sin dirección' }}<small>{{ station.latitude }}, {{ station.longitude }}</small></td><td>{{ station.influence_radius_m }} m</td><td>{{ station.active ? 'Activa' : 'Desactivada' }}</td><td><div class="station-actions"><button class="btn btn-light" @click="open(station)">Ver / editar</button><button class="btn btn-light" :disabled="busy" @click="toggle(station)">{{ station.active ? 'Desactivar' : 'Activar' }}</button><button v-if="auth.user?.role === 'superadmin'" class="btn btn-danger" :disabled="busy" @click="deleting = station">Eliminar</button></div></td></tr>
       <tr v-if="!filtered.length"><td colspan="5">{{ loading ? 'Consultando estaciones…' : 'No hay estaciones para mostrar.' }}</td></tr>
     </tbody></table></div></article>
+    <StationCapabilitiesAudit />
     <ConfirmationModal :open="!!deleting" title="Eliminar estación" :message="`¿Desea eliminar ${deleting?.name || 'esta estación'}?`" @cancel="deleting = undefined" @confirm="remove" />
   </section>
 </template>

@@ -10,7 +10,7 @@ import type { Geometry, MapStation, MapParcel } from '~/types/plots'
 const props = withDefaults(defineProps<{
   modelValue?: unknown; stations?: MapStation[]; parcels?: MapParcel[]; selectedParcelId?: string
   stationValues?: Record<string,{value:number|null;unit:string;color:string}>
-  selectionDisabled?: boolean; polygonColor?: string; showInfluence?: boolean
+  showEmptyStations?: boolean; selectionDisabled?: boolean; polygonColor?: string; showInfluence?: boolean
   basemap?: RasterBasemap; labelsBasemap?: RasterBasemap | null; scrollZoom?: boolean
   overlayUrl?: string | null; overlayOpacity?: number; readOnly?: boolean; pointMode?: boolean
   latitude?: number | string | null; longitude?: number | string | null; radius?: number | string | null
@@ -74,14 +74,14 @@ function refreshStations() {
   if (!map) return
   zones.clearLayers(); markers.clearLayers()
   props.stations.forEach((station,index)=>{
-    if(props.stationValues?.[station.id]?.value===null)return
+    if(!props.showEmptyStations&&props.stationValues?.[station.id]?.value===null)return
     const color = props.stationValues?.[station.id]?.color || stationDisplayColor(station,index)
     const footprint = geometry(station.influence_geojson) || (station.latitude != null && station.longitude != null && station.influence_radius_m ? stationRadiusPreview(station.latitude,station.longitude,station.influence_radius_m) : null)
     if (footprint) L.geoJSON(footprint as GeoJsonObject,{interactive:false,style:{color,weight:2,fillOpacity:props.stationValues?0:.12,className:'station-influence'}}).addTo(zones)
     if (station.latitude == null || station.longitude == null) return
     let icon: Leaflet.Icon|Leaflet.DivIcon=L.icon({iconUrl:weatherStationIconUrl,iconSize:[36,42],iconAnchor:[18,40],className:'weather-station-marker'})
     const reading=props.stationValues?.[station.id]
-    if(reading){const content=document.createElement('span');content.className='station-value';content.style.borderColor=reading.color;content.style.color='#153746';content.style.setProperty('--reading-color',reading.color);content.textContent=reading.value==null?'':`${reading.value.toLocaleString('es-PY',{maximumFractionDigits:2})} ${reading.unit}`;content.setAttribute('data-station-value',station.id);icon=L.divIcon({html:content,className:'station-reading-marker',iconSize:[88,36],iconAnchor:[44,18]})}
+    if(reading){const content=document.createElement('span');content.className='station-value';content.style.borderColor=reading.color;content.style.color='#153746';content.style.setProperty('--reading-color',reading.color);content.textContent=reading.value==null?'Sin lectura':`${reading.value.toLocaleString('es-PY',{maximumFractionDigits:2})} ${reading.unit}`;content.setAttribute('data-station-value',station.id);icon=L.divIcon({html:content,className:'station-reading-marker',iconSize:[88,36],iconAnchor:[44,18]})}
     const marker = L.marker([station.latitude,station.longitude],{icon,title:station.name,alt:station.name})
     const label = document.createElement('span'); label.textContent = station.name;label.style.borderLeft=`3px solid ${color}`;label.style.paddingLeft='5px'
     marker.bindTooltip(label,{direction:'top'}).on('click',()=>emit('select-station',station.id)).addTo(markers)

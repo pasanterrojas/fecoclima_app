@@ -54,6 +54,7 @@ function preparePayload(payload: Record<string,any>) { return {...payload,integr
 
 <template>
   <section>
+    <AdminCopernicusSettings v-if="!props.detailId" />
     <div v-if="props.detailId && props.detailId !== 'nuevo'" class="station-test-card">
       <label>
         <span class="label">Estación utilizada en la prueba</span>
@@ -68,7 +69,7 @@ function preparePayload(payload: Record<string,any>) { return {...payload,integr
     </div>
     <details v-if="props.detailId" class="notice integration-guide"><summary>Cómo interpretar las pruebas</summary>
       <b>¿Qué significa FAILED en Sentinel-2?</b>
-      <span>Es el resultado de la última prueba manual o ejecución registrada. La columna “Detalle” muestra ahora la fase exacta que falló: catálogo STAC, OAuth, generación RGB o estadísticas espectrales.</span>
+      <span>La prueba manual de Copernicus valida las credenciales OAuth sin generar imágenes ni consumir unidades de procesamiento. No verifica el saldo de la cuenta. En modo OPEN_DATA las imágenes se procesan con datos abiertos.</span>
     </details>
     <AdminCrudPage :detail-id="props.detailId" base-path="/fecoclima-ia/admin/integraciones"
       title="Integraciones"

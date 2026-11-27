@@ -7,6 +7,7 @@ const meta: Record<AlertLevel, { label: string; className: string }> = {
   NINGUNA: { label: 'Sin alerta relevante', className: 'none' },
   MODERADA: { label: 'Alerta moderada', className: 'moderate' },
   GRAVE: { label: 'Alerta grave', className: 'severe' },
+  EVALUACION_PARCIAL: { label: 'Revisión con sensores disponibles', className: 'moderate' },
   DATOS_INSUFICIENTES: { label: 'Datos insuficientes', className: 'missing' }
 }
 const evaluationDateLabel = computed(() => {
