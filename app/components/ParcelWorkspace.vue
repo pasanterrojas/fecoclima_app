@@ -36,43 +36,58 @@ const busy = ref('')
 const error = ref('')
 const notice = ref('')
 const technical = ref(false)
+const viewAdaptation = ref<{ current: number; total: number; label: string } | null>(null)
 const reportBusy = ref(false)
 const reportMessage = ref('')
+const reportStartDate = ref('')
+const reportEndDate = ref('')
 let reportGeneration = 0
 watch(() => analysis.value?.id, () => { reportGeneration++; reportBusy.value = false; reportMessage.value = '' })
 onBeforeUnmount(() => { reportGeneration++ })
-async function downloadTechnicalReport() {
+async function downloadTechnicalReport(preview = false) {
   const snapshot = analysis.value
   if (!snapshot || reportBusy.value) return
+  if (Boolean(reportStartDate.value) !== Boolean(reportEndDate.value) || (reportStartDate.value && reportStartDate.value > reportEndDate.value)) {
+    reportMessage.value = 'Indique la fecha inicial y final del análisis general, en orden.'
+    return
+  }
+  const previewTab = preview ? globalThis.open('', '_blank') : null
+  if (previewTab) { previewTab.opener = null; previewTab.document.title = 'Preparando informe FECOCLIMA IA'; previewTab.document.body.textContent = 'Preparando el informe para visualizar o imprimir…' }
   const generation = ++reportGeneration
   reportBusy.value = true
   reportMessage.value = 'Preparando el informe con los datos de esta consulta…'
   type ReportStatus = { id: string; status: string; error?: string }
   try {
-    let report = await request<ReportStatus>(`/parcels/analyses/${snapshot.id}/reports`, { method: 'POST' })
+    let report = await request<ReportStatus>(`/parcels/analyses/${snapshot.id}/reports`, { method: 'POST', body: reportStartDate.value ? { start_date: reportStartDate.value, end_date: reportEndDate.value } : {} })
     for (let attempt = 0; attempt < 90; attempt++) {
-      if (generation !== reportGeneration) return
+      if (generation !== reportGeneration) { previewTab?.close(); return }
       if (report.status === 'FAILED') throw new Error(report.error || 'No se pudo generar el informe. Puede volver a intentarlo.')
       if (report.status === 'COMPLETED') {
         const blob = await request<Blob>(`/parcels/reports/${report.id}/file`, { responseType: 'blob' })
-        if (generation !== reportGeneration) return
+        if (generation !== reportGeneration) { previewTab?.close(); return }
         const url = URL.createObjectURL(blob)
+        if (previewTab) {
+          previewTab.location.href = url
+        } else {
         const link = document.createElement('a')
         link.href = url
         link.download = `informe-consulta-tecnica-${report.id}.pdf`
         document.body.appendChild(link)
         link.click()
         link.remove()
-        globalThis.setTimeout(() => URL.revokeObjectURL(url), 1000)
-        reportMessage.value = 'Informe listo. Se inició la descarga del PDF.'
+        }
+        globalThis.setTimeout(() => URL.revokeObjectURL(url), 120000)
+        reportMessage.value = previewTab ? 'Informe abierto. Use la opción de imprimir del visor PDF.' : 'Informe listo. Se inició la descarga del PDF.'
         return
       }
       await new Promise(resolve => globalThis.setTimeout(resolve, 2000))
-      if (generation !== reportGeneration) return
+      if (generation !== reportGeneration) { previewTab?.close(); return }
       report = await request<ReportStatus>(`/parcels/reports/${report.id}`)
     }
+    previewTab?.close()
     reportMessage.value = 'El informe sigue en preparación. Pulse nuevamente para consultar el mismo trabajo.'
   } catch (e: unknown) {
+    previewTab?.close()
     if (generation === reportGeneration) reportMessage.value = messageOf(e)
   } finally {
     if (generation === reportGeneration) reportBusy.value = false
@@ -829,21 +844,22 @@ async function refreshSources() {
     busy.value = ''
   }
 }
-async function interpret(purpose: string, force = true) {
+async function interpret(purpose: string, force = true, adaptingView = false) {
   if (!analysis.value) return
   const id = analysis.value.id
-  busy.value = purpose
+  busy.value = adaptingView ? 'view' : purpose
   error.value = ''
   try {
     const result = await request<Interpretation>(`/parcels/analyses/${id}/interpret`, {
       method: 'POST',
+      timeout: 120000,
       body: { purpose, force, view_mode: technical.value ? 'technical' : 'producer', window_hours: analysisHours.value }
     })
     if (analysis.value?.id === id) storeInterpretation(purpose, result)
   } catch (e: unknown) {
     error.value = messageOf(e)
   } finally {
-    busy.value = ''
+    if (!adaptingView) busy.value = ''
   }
 }
 const pendingChatText = ref('')
@@ -908,12 +924,28 @@ watch(
   }
 )
 watch(technical, async () => {
-  // Switching the reading level must also switch the language of AI explanations.
   const snapshot = analysis.value
   if (!snapshot || busy.value || agentsRunning.value) return
-  for (const purpose of ['SATELLITE_ANALYSIS', 'PHENOLOGY_ANALYSIS', 'RAG_CROP', 'WEATHER_ANALYSIS', 'ORCHESTRATOR']) {
-    if (analysis.value?.id !== snapshot.id) break
-    if (!chatVisibleResults(purpose)) await interpret(purpose, false)
+  const labels: Record<string, string> = {
+    SATELLITE_ANALYSIS: 'Imágenes e índices de la parcela',
+    PHENOLOGY_ANALYSIS: 'Etapa del cultivo y agua',
+    RAG_CROP: 'Documentos y riesgos del cultivo',
+    WEATHER_ANALYSIS: 'Clima y pronóstico',
+    ORCHESTRATOR: 'Recomendaciones para su parcela',
+  }
+  const pending = Object.keys(labels).filter(purpose => !chatVisibleResults(purpose))
+  if (!pending.length) return
+  busy.value = 'view'
+  try {
+    for (const [index, purpose] of pending.entries()) {
+      if (analysis.value?.id !== snapshot.id) break
+      viewAdaptation.value = { current: index + 1, total: pending.length, label: labels[purpose]! }
+      await interpret(purpose, false, true)
+      if (error.value) break
+    }
+  } finally {
+    viewAdaptation.value = null
+    if (busy.value === 'view') busy.value = ''
   }
 })
 watch(() => analysis.value?.id, (id) => { if (id) beginSatelliteTracking(); else stopSatelliteTracking() })
@@ -1062,6 +1094,7 @@ onBeforeUnmount(() => {
         ><button type="button" :disabled="!!busy || agentsRunning" :aria-pressed="technical" :class="{ active: technical }" @click="technical = true">Técnico</button>
       </div></div>
     </header>
+    <ParcelViewProgress v-if="viewAdaptation" :technical="technical" :current="viewAdaptation.current" :total="viewAdaptation.total" :label="viewAdaptation.label" />
     <section class="map-query" aria-labelledby="map-query-title">
       <header class="map-query-heading panel">
         <div>
@@ -1163,8 +1196,8 @@ onBeforeUnmount(() => {
         <p v-if="mapGeometry && coveragePreview && !coveragePreview.station_influences.length" class="no-influence">Ninguna estación con área de influencia configurada alcanza esta parcela.</p>
         <div class="analysis-action">
         <button class="btn btn-primary analyze-map" :disabled="!mapCanAnalyze" @click="analyzeDrawnParcel">
-          <RefreshCw :class="{ spin: busy === 'analysis' || agentsRunning }" />
-          {{ busy === 'analysis' ? 'Generando análisis IA…' : agentsRunning ? 'Completando análisis IA…' : analysis ? 'Nuevo análisis IA' : 'Análisis IA' }}
+          <RefreshCw :class="{ spin: busy === 'analysis' || busy === 'view' || agentsRunning }" />
+          {{ busy === 'view' ? 'Adaptando vista…' : busy === 'analysis' ? 'Generando análisis IA…' : agentsRunning ? 'Completando análisis IA…' : analysis ? 'Nuevo análisis IA' : 'Análisis IA' }}
         </button>
         <small v-if="analysis" class="last-analysis-time">Último análisis: <time :datetime="analysis.created_at">{{ dateLabel(analysis.created_at) }}</time></small>
         </div>
@@ -1220,7 +1253,7 @@ onBeforeUnmount(() => {
                 :technical="technical"
               />
               <StationCapabilitySummary v-for="row in context.raw_readings.filter(row => row.capabilities)" :key="`capabilities-${row.station_id}`" :profile="row.capabilities!" :station="row.name" />
-              <template v-for="row in context.raw_readings" :key="`soil-${row.station_id}`"><p v-if="!technical && row.soil_tension">{{ row.name }}: {{ row.soil_tension.label }}. Confirme cómo está la tierra junto a las raíces.</p><div v-if="technical && (row.soil_tension || row.sensor_units?.soil_moisture_pct === 'cb')" class="soil-visible"><h3>Secado del suelo <InfoHint text="La tensión indica la fuerza que deben ejercer las raíces para extraer agua del suelo. No es lo mismo que humedad porcentual. Revise el rango calibrado para este sensor." /></h3><SoilTensionCard :tension="row.soil_tension" :station="row.name" :sampled-at="dateLabel(String(row.reading?.sampled_at || ''))" /></div></template>
+              <template v-for="row in context.raw_readings" :key="`soil-${row.station_id}`"><p v-if="!technical && row.soil_tension">{{ row.name }}: {{ row.soil_tension.label }}. <span v-if="row.soil_tension.stale">Última lectura válida del {{ dateLabel(row.soil_tension.sampled_at) }}; el último envío no confirmó el valor. </span>Confirme cómo está la tierra junto a las raíces.</p><div v-if="technical && (row.soil_tension || row.sensor_units?.soil_moisture_pct === 'cb')" class="soil-visible"><h3>Secado del suelo <InfoHint text="La tensión indica la fuerza que deben ejercer las raíces para extraer agua del suelo. No es lo mismo que humedad porcentual. Revise el rango calibrado para este sensor." /></h3><SoilTensionCard :tension="row.soil_tension" :station="row.name" :sampled-at="dateLabel(String(row.soil_tension?.sampled_at || row.reading?.sampled_at || ''))" /></div></template>
               </div>
             </section>
             <section class="panel widget alert-widget" :class="[tone, { 'widget-collapsed': collapsedWidgets[2] }]" aria-label="Estado y condiciones de la alerta">
@@ -1387,15 +1420,18 @@ onBeforeUnmount(() => {
                 <small v-if="recording" class="wa-record-hint">Grabando… Pulse detener para adjuntar su audio.</small>
                 <small v-if="chatError" class="wa-error" role="alert">{{ chatError }}</small>
                 <small v-if="audioError" class="wa-error" role="alert">{{ audioError }}</small>
-                <small class="wa-hint">Enter para enviar · Mayús + Enter para otra línea · Hasta 4 fotos (se optimizan al enviar) y 4 adjuntos (12 MB por archivo).</small>
+                <small class="wa-hint">Enter para enviar · Mayús + Enter para otra línea · Hasta 4 adjuntos (12 MB por archivo).</small>
               </form>
               </div>
             </section>
           </div>
           <StationWeatherBulletins v-if="technical" :areas="weatherBulletinAreas" :disabled="!currentSnapshot || !!busy || agentsRunning" />
           <section v-if="technical" class="report-panel" aria-label="Informe de consulta técnica">
-            <div><h2>Informe de consulta técnica realizada</h2><p>Evidencia observada, identificación de situación y sugerencia de acciones, con las imágenes y fuentes de esta consulta.</p></div>
-            <button type="button" class="btn btn-primary" :disabled="reportBusy || !!busy || agentsRunning" @click="downloadTechnicalReport"><Download />{{ reportBusy ? 'Preparando informe…' : 'Descargar informe técnico PDF' }}</button>
+            <div><h2>Informe de consulta técnica realizada</h2></div>
+            <p>Informe ejecutivo de máximo 10 páginas con los cuadros solicitados, gráficas, imágenes seleccionadas y decisiones prioritarias.</p>
+            <fieldset :disabled="reportBusy || !!busy || agentsRunning" class="report-period"><legend>Análisis general adicional (opcional)</legend><label><span class="label">Desde</span><input v-model="reportStartDate" type="date" class="input" :max="reportEndDate || undefined" /></label><label><span class="label">Hasta</span><input v-model="reportEndDate" type="date" class="input" :min="reportStartDate || undefined" /></label><small>Agrega el histórico de las fechas elegidas (hasta 366 días), sin cambiar la alerta del período analizado.</small></fieldset>
+            <button type="button" class="btn btn-primary" :disabled="!currentSnapshot || reportBusy || !!busy || agentsRunning" @click="downloadTechnicalReport()"><Download />{{ reportBusy ? 'Preparando informe…' : 'Descargar informe técnico PDF' }}</button>
+            <button type="button" class="btn btn-light" :disabled="!currentSnapshot || reportBusy || !!busy || agentsRunning" @click="downloadTechnicalReport(true)">Ver / imprimir informe</button>
             <p v-if="reportMessage" role="status" aria-live="polite">{{ reportMessage }}</p>
           </section>
           </section>
@@ -1422,6 +1458,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.report-period{display:flex;flex-wrap:wrap;gap:12px;border:1px solid var(--fc-border);border-radius:12px;padding:14px;margin:12px 0}.report-period small{flex-basis:100%}.report-period legend{font-weight:700;color:var(--fc-primary)}
 .delete-parcel-button{color:var(--fc-danger)}
 .satellite-loading{position:relative;display:flex;gap:16px;align-items:center;overflow:hidden;padding:20px 18px 26px;border:1px solid #cce6e7;border-radius:16px;background:linear-gradient(120deg,#e9f8f2,#eaf3ff)}.satellite-loading-icon{display:grid;place-items:center;flex:0 0 52px;height:52px;background:#fff;border:1px solid #d5e9ef;border-radius:50%;color:var(--fc-primary);box-shadow:0 6px 18px #07598512}.satellite-loading-icon svg{width:27px;height:27px;animation:satellite-orbit 3s ease-in-out infinite}.satellite-loading strong{font-size:.92rem;color:var(--fc-primary)}.satellite-loading p{margin:5px 0!important;line-height:1.5}.satellite-loading-track{position:absolute;bottom:0;left:0;width:100%;height:4px;background:#d8e9f2}.satellite-loading-track i{display:block;width:35%;height:100%;background:linear-gradient(90deg,#22a680,#0072b5);animation:satellite-scan 2s ease-in-out infinite}@keyframes satellite-scan{from{transform:translateX(-100%)}to{transform:translateX(390%)}}@keyframes satellite-orbit{50%{transform:translateY(-3px) rotate(10deg)}}@media(prefers-reduced-motion:reduce){.satellite-loading-icon svg,.satellite-loading-track i{animation:none}}
 

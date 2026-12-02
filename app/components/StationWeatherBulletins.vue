@@ -85,7 +85,7 @@ async function download() {
     <div class="bulletin-actions"><button type="button" class="btn btn-primary generate-weather-bulletin" :disabled="!canGenerate || exporting" @click="generate"><FileImage aria-hidden="true" /> Generar tarjeta</button><button v-if="card" type="button" class="btn btn-light download-weather-bulletin" :disabled="disabled || exporting" @click="download"><Download aria-hidden="true" />{{ exporting ? 'Preparando PNG…' : 'Descargar imagen PNG' }}</button></div>
     <p v-if="error" class="notice notice-warning" role="alert">{{ error }}</p>
     <div v-if="svg && !disabled" class="bulletin-preview" v-html="svg" />
-    <small>Usa el pronóstico guardado por estación. Generar o descargar esta tarjeta no consulta Copernicus ni ejecuta IA. Revise los avisos oficiales antes de difundir una alerta.</small>
+    <small></small>
   </section>
 </template>
 <style scoped>

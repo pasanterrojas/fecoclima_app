@@ -211,7 +211,7 @@ export interface ParcelAlertRule {
   expression: Record<string, unknown>
 }
 
-export interface SoilTension { value: number; unit: string; position_pct: number; band_index: number; label: string; description: string; bands: { min: number; max: number; label: string; description: string; color: string }[] }
+export interface SoilTension { sampled_at?: string; stale?: boolean; value: number; unit: string; position_pct: number; band_index: number; label: string; description: string; bands: { min: number; max: number; label: string; description: string; color: string }[] }
 
 export interface WaterBalance {
   revision: string

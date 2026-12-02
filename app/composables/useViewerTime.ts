@@ -15,7 +15,7 @@ export function useViewerTime() {
     globalThis.removeEventListener('focus', detect)
     if (import.meta.client) document.removeEventListener('visibilitychange', detect)
   })
-  const zoneLabel = computed(() => `Hora de su dispositivo · ${viewerZoneName(zone.value)}`)
+  const zoneLabel = computed(() => `Hora  ${viewerZoneName(zone.value)}`)
   return { zone, zoneLabel,
     dateTime: (value: unknown) => formatViewerDateTime(value, zone.value),
     dateOnly: (value: unknown) => formatViewerDate(value, zone.value) }
